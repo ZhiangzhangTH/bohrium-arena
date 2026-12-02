@@ -1,0 +1,49 @@
+{
+  "schema": "paper-card-fields/1.0",
+  "purpose": "论文卡片统一字段字典：字段值必须来自原文。确实未报告时用 {status:not_reported,value,scope}；Agent 未填写不能冒充未报告。", 
+  "fields": [
+    {
+      "key": "research_question",
+      "label_zh": "研究问题",
+      "required": true,
+      "anchor_granularity": "摘要/引言段落级；引用作者明确提出的问题或目标，不写 Agent 的解读",
+      "description": "论文要回答的核心科学问题或研究目标，尽量保留原文的条件限定（对象、场景、假设）。"
+    },
+    {
+      "key": "data",
+      "required": true,
+      "label_zh": "数据",
+      "anchor_granularity": "方法/实验章节；数据集名、样本量、来源、划分、预处理都要有原文出处",
+      "description": "研究对象、样本/数据集、样本量、来源、划分方式与预处理；确实没有数据或未报告时使用 not_reported 对象并注明检查范围。"
+    },
+    {
+      "key": "method",
+      "required": true,
+      "label_zh": "方法",
+      "anchor_granularity": "方法/模型章节；记录方法名、关键参数、比较基线、评价指标，条件不写全就不算记全",
+      "description": "研究方法/模型/技术路线及让结论成立的关键条件（参数、基线、指标、训练/实验设置）。"
+    },
+    {
+      "key": "conditions",
+      "required": true,
+      "label_zh": "结论成立的前提条件",
+      "anchor_granularity": "实验设置/局限章节；显式写出的假设、适用范围、硬件/数据条件",
+      "description": "让主要发现成立的显式前提、假设、适用范围和约束；这是‘留得住’的关键字段。"
+    },
+    {
+      "key": "main_findings",
+      "required": true,
+      "label_zh": "主要发现",
+      "anchor_granularity": "结果章节；数字、单位、显著性和对比结论都要指到对应表/图/段落",
+      "description": "作者明确报告的主要结果与结论，保留数字、单位和对比对象；不把推测写成发现。"
+    },
+    {
+      "key": "limitations",
+      "required": true,
+      "label_zh": "局限",
+      "anchor_granularity": "讨论/局限/结论章节；只记作者明确报告的限制；Agent 观察不得冒充作者结论，未报告用 not_reported 对象",
+      "description": "作者报告的研究局限、未解决问题和适用边界；区分作者承认的局限与 Agent 的观察。"
+    }
+  ],
+  "usage": "paper_card 对象使用这些 key；evidence 对象 keyed by field，值为 {source_id, quote} 列表。多字段共享同一证据时允许重复引用。"
+}

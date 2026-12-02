@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nanopub.example/schema/assertion/1.0",
+  "title": "Nanopublication assertion",
+  "description": "One atomic, independently falsifiable scientific claim extracted from a paper. One assertion per claim; compound sentences are split before export.",
+  "type": "object",
+  "required": ["id", "subject", "predicate", "object", "text"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {"type": "string", "description": "Stable assertion identifier, e.g. a01, a02; deterministic within a case"},
+    "subject": {"type": "string", "description": "Entity the claim is about (agent, treatment, method, gene, metric)"},
+    "predicate": {"type": "string", "description": "Controlled relation from assets/relation-vocab.json or closest raw relation"},
+    "object": {"type": "string", "description": "Entity or value the subject is related to"},
+    "direction": {"type": "string", "enum": ["subject_to_object", "object_to_subject"], "default": "subject_to_object"},
+    "negated": {"type": "boolean", "default": false, "description": "True when the original claim is negative"},
+    "modality": {"type": "string", "enum": ["assertion", "hypothesis", "suggestion", "observation", "prediction"], "default": "assertion"},
+    "condition": {"type": "string", "description": "Population, experimental setup, dose, dataset, or other scope condition; empty when the source states none"},
+    "qualifier": {"type": "string", "description": "Numeric magnitude, effect size, CI, p-value, time window, or other limiting qualifier"},
+    "scope": {"type": "string", "description": "Optional free-text scope note"},
+    "text": {"type": "string", "description": "Full natural-language assertion, faithful to the source wording"},
+    "source_ids": {"type": "array", "items": {"type": "string"}, "description": "Parsed source block/paragraph ids (pN-bM)"},
+    "confidence": {"type": "string", "enum": ["high", "medium", "low", "unset"], "default": "unset"},
+    "confidence_basis": {"type": "array", "items": {"type": "string"}, "description": "Reasons for the confidence level, referencing evidence type and source reliability"},
+    "identifier": {"type": "string", "description": "Optional externally stable identifier, e.g. DOI-based or dataset id"}
+  }
+}

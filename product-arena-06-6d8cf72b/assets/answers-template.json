@@ -1,0 +1,17 @@
+{
+  "schema": "paper-structured-notes/answers/2.0",
+  "note": "SYNTHETIC interface example only; replace from the actual case and source PDF.",
+  "answers": [
+    {
+      "question": "Original question copied from the actual case",
+      "answer": "Complete source-supported answer preserving conditions, numbers and units",
+      "evidence": [
+        {
+          "source_id": "p3-b7",
+          "quote": "verbatim source span of at least eight characters inside p3-b7"
+        }
+      ],
+      "uncertainty": "Actual gap or conflict, or an empty string"
+    }
+  ]
+}

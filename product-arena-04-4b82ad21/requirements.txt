@@ -1,0 +1,4 @@
+# Python 3.10+; DOCX output is editable.
+python-docx>=1.1.0
+# Optional PDF text extraction; absence is reported in parse.errors.
+# pymupdf>=1.24.2

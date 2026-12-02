@@ -1,0 +1,8 @@
+# Tested locally on Python 3.11.9 / Windows 11 (2026-12).
+# Core translation pipeline; PDF parsing + editable DOCX/CSV only.
+pymupdf>=1.24.2
+python-docx>=1.1.0
+# Optional offline OCR for scanned PDFs (only used when --ocr force/auto is set;
+# the platform default is --ocr never, so these are not required at evaluation time).
+rapidocr-onnxruntime>=1.4.4
+onnxruntime>=1.17

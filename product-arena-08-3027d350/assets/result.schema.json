@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper-evidence-slides result.json",
+  "type": "object",
+  "required": ["case_id", "status", "case_status", "parse", "main_result", "sources", "quality", "uncertainty", "missing_information", "change_records"],
+  "properties": {
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id，或 --case-id"},
+    "status": {"enum": ["complete", "incomplete", "blocked", "failed"], "description": "case_status 的兼容镜像"},
+    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
+    "parse": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {"status": {"enum": ["ok", "partial", "failed"]}}
+    },
+    "task": {"type": "string"},
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "pages": {"type": "integer"}
+      }
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "evidence"],
+        "properties": {
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "uncertainty": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["quote", "verified"],
+              "properties": {
+                "quote": {"type": "string"},
+                "source_id": {"type": "string"},
+                "page": {"type": "integer"},
+                "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                "kind": {"type": "string"},
+                "verified": {"type": "boolean", "description": "引文是否在解析结果中逐字命中"},
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "main_result": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "authors": {"type": "array", "items": {"type": "string"}},
+        "abstract": {"type": "string"},
+        "sections": {"type": "array"},
+        "tables": {"type": "array"},
+        "logical_tables": {"type": "array"},
+        "equations": {"type": "array"},
+        "references": {"type": "array"},
+        "figures": {"type": "array"},
+        "running_heads": {"type": "array"},
+        "blocks": {"type": "array"},
+        "markdown": {"type": "string"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["pages", "order_violations"],
+      "properties": {
+        "pages": {"type": "integer"},
+        "digital_chars": {"type": "integer"},
+        "extracted_chars": {"type": "integer"},
+        "char_coverage": {"type": ["number", "null"], "description": "整篇 OCR 时为 null"},
+        "running_heads_removed": {"type": "integer"},
+        "order_violations": {"type": "integer"},
+        "tables": {"type": "integer"},
+        "table_cells": {"type": "integer"},
+        "merged_cells": {"type": "integer"},
+        "equations": {"type": "integer"},
+        "references": {"type": "integer"},
+        "ocr_pages": {"type": "integer"},
+        "pages_without_text": {"type": "array", "items": {"type": "integer"}},
+        "glyph_report": {"type": "object"},
+        "column_layouts": {"type": "array"}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "block、表格、图、页眉页脚与参考文献的锚点，用于逐条回查",
+      "items": {
+        "type": "object",
+        "required": ["id", "page", "bbox"],
+        "properties": {
+          "id": {"type": "string", "description": "block/table/figure/running-head/reference 的稳定来源 ID"},
+          "page": {"type": "integer", "minimum": 1},
+          "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+          "kind": {"type": "string"},
+          "section": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "missing_information": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "reason", "needed", "action"],
+        "properties": {
+          "field": {"type": "string"}, "reason": {"type": "string"},
+          "action": {"type": "string"}
+        }
+      }
+    },
+    "artifacts": {"type": "object"},
+    "contract_fields": {"type": "object"},
+    "delivery": {"type": "object"},
+    "change_records": {"type": "array", "items": {"type": "object"}},
+    "runtime_seconds": {"type": "number"}
+  }
+}

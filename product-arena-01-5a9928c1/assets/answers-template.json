@@ -1,0 +1,17 @@
+{
+  "schema": "literature-translator/answers/1.0",
+  "note": "Template only. Copy this shape into /app/work/answers.json and fill every question from the actual case.",
+  "answers": [
+    {
+      "question": "当前案例的问题原文",
+      "answer": "完整、直接回答；保留数字、单位、条件与限制；与双语译文保持一致",
+      "evidence": [
+        {
+          "source_id": "p1-b3",
+          "quote": "替换为对应段落中可逐字定位的原文短引"
+        }
+      ],
+      "uncertainty": "材料缺口或冲突；没有则为空字符串"
+    }
+  ]
+}

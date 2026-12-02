@@ -1,0 +1,4 @@
+# literature-kg-builder runtime dependencies.
+# Tested locally on Python 3.11.9 / Windows 11 (2026-12).
+# No network access is required at runtime; only the editable DOCX builder is needed.
+python-docx>=1.1.0

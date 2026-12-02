@@ -1,0 +1,14 @@
+{
+  "schema": "nanopub-extractor/answers-template/1.0",
+  "note": "Write the real file to /app/work/answers.json. One entry per question in /input/case.json. This file is a shape example only, not a formal case answer.",
+  "example": [
+    {
+      "question": "Example question from the case (replace with the real question)",
+      "answer": "Complete, direct answer preserving numbers, units, conditions and limits; write 'unreported' when the paper does not say.",
+      "evidence": [
+        {"source_id": "p2-b1", "quote": "short verbatim quote from that block"}
+      ],
+      "uncertainty": "material gap or conflict; empty string when none"
+    }
+  ]
+}

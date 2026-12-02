@@ -1,0 +1,60 @@
+{
+  "schema": "literature-kg/relation-vocab/1.0",
+  "purpose": "受控关系类型词表，含方向与适用条件。只建立有直接证据支持的关系；共现、综述转述、推测不得当作直接证据。",
+  "types": {
+    "use": {
+      "direction": "subject → object（subject 使用/采用 object）",
+      "condition": "原文直接陈述 subject 使用/采用/基于 object；单纯的同段共现不算。"
+    },
+    "compare": {
+      "direction": "subject → object（subject 与 object 进行对照/比较）",
+      "condition": "原文明确将 subject 与 object 对照（如基线比较、组间比较）。"
+    },
+    "outperform": {
+      "direction": "subject → object（subject 在指定指标与条件下优于 object）",
+      "condition": "原文报告在具体指标、样本和实验条件下 subject 优于 object；不同论文的样本/数值不得合成一个结论。"
+    },
+    "support": {
+      "direction": "subject → object（subject 支持/验证/确认 object）",
+      "condition": "原文陈述 subject 支持/验证/确认 object 的证据或结论。"
+    },
+    "contradict": {
+      "direction": "subject ↔ object（结果不一致/矛盾）",
+      "condition": "原文报告 subject 与 object 不一致或矛盾；源内冲突需明确保留。"
+    },
+    "propose": {
+      "direction": "subject → object（subject 提出/引入/设计 object）",
+      "condition": "原文陈述 subject 提出/引入/设计 object（如作者提出某方法）。"
+    },
+    "evaluate": {
+      "direction": "subject → object（subject 在 object 上被评估/衡量）",
+      "condition": "原文报告 subject 在 object（任务/指标）上被评估或衡量。"
+    },
+    "achieves": {
+      "direction": "subject → object（subject 取得 object 所指的指标数值）",
+      "condition": "原文报告 subject 在指标上取得具体数值；数值必须能回原文。"
+    }
+  },
+  "field_spec": {
+    "id": "全局唯一边 id，如 r1",
+    "subject": "主体节点 id（必须存在于 entities）",
+    "object": "客体节点 id（必须存在于 entities）",
+    "type": "受控类型之一",
+    "direction": "subject→object 的语义方向说明",
+    "condition": "适用条件（样本、数据集、实验设置、适用前提），不得跨篇合成",
+    "evidence": [
+      {
+        "source_id": "论文标识",
+        "paragraph_id": "JATS 段落 ID",
+        "quote": "原文短引",
+        "strength": "direct | indirect | review_statement | hypothesis"
+      }
+    ]
+  },
+  "strength": {
+    "direct": "原文直接陈述该关系",
+    "indirect": "由原文多处间接支持，需谨慎并在 note 说明",
+    "review_statement": "原文转述他人结论，非本文直接实验",
+    "hypothesis": "原文提出为假设/推测，非已证实结论"
+  }
+}

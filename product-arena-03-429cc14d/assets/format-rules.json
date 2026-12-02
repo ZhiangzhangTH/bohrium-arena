@@ -1,0 +1,71 @@
+{
+  "schema": "citation-manager/format-rules/1.0",
+  "note": "Formatting reference for the Agent. These are field-mapping and punctuation rules, not fabricated metadata. Verify every field against the input library; never invent authors, DOI, journal, volume, issue or pages.",
+  "styles": {
+    "gbt7714_2015_numeric": {
+      "name": "GB/T 7714—2015 顺序编码制",
+      "in_text": "正文按引用先后顺序编号，引用处用上标方括号 [n]，多处引用 [n1,n2] 或 [n1-n2]；同一文献重复引用沿用首次编号",
+      "reference_order": "文末按正文首次出现顺序排列，不按字母",
+      "punctuation": "中文标点，作者间用「，」，题名后「[J]」等文献类型标识，期刊后跟年、卷(期)、页码",
+      "author_rule": "≤3 人全部列出；>3 人列出前 3 人后加「，等」或「, et al」（依语言）",
+      "types": {
+        "article": "[J]", "book": "[M]", "conference": "[C]", "thesis": "[D]",
+        "report": "[R]", "standard": "[S]", "patent": "[P]", "web": "[EB/OL]", "preprint": "[EB/OL]"
+      },
+      "templates": {
+        "article": "作者. 题名[J]. 刊名, 年, 卷(期): 页码.",
+        "article_cn": "作者. 题名[J]. 刊名, 年, 卷(期): 页码.",
+        "book": "作者. 书名[M]. 版本. 出版地: 出版者, 出版年: 页码.",
+        "conference": "作者. 题名[C]//会议录名. 出版地: 出版者, 年: 页码.",
+        "thesis": "作者. 题名[D]. 保存地: 保存单位, 年.",
+        "report": "作者. 题名[R]. 出版地: 出版者, 年.",
+        "web": "作者. 题名[EB/OL]. (发布日期)[引用日期]. 获取路径.",
+        "preprint": "作者. 题名[EB/OL]. (发布年)[引用日期]. https://doi.org/DOI 或 arXiv 链接."
+      },
+      "date": "年 用 4 位数字；卷用阿拉伯数字；期用圆括号；页码用连字符 -（英文）或 起止页码",
+      "doi_rule": "有 DOI 优先在末尾加 DOI；无 DOI 时用 URL 或注明获取路径"
+    },
+    "gbt7714_2015_author_year": {
+      "name": "GB/T 7714—2015 著者-出版年制",
+      "in_text": "正文用「作者, 年」或「作者（年）」，多作者规则同顺序编码制",
+      "reference_order": "文末按作者姓名字母/拼音顺序，同一作者按年份升序",
+      "note": "其余元素与顺序编码制一致，但文末不编号"
+    },
+    "apa_7": {
+      "name": "APA 7th edition (著者-出版年制)",
+      "in_text": "正文 (Author, Year) 或 Author (Year)；2 人用 &；≥3 人用 et al.（首次同样）",
+      "reference_order": "文末按第一作者姓氏字母顺序；同作者按年份",
+      "punctuation": "英文标点，句点分隔；期刊名与卷号斜体",
+      "author_rule": "姓在前，名缩写首字母；≤20 人全部列出，最后一个作者前用 &",
+      "templates": {
+        "article": "Author, A. A., & Author, B. B. (Year). Title of article. Journal Name, Volume(Issue), pages. https://doi.org/DOI",
+        "book": "Author, A. A. (Year). Title of book (edition). Publisher.",
+        "conference": "Author, A. A. (Year). Title of paper. In Proceedings Title (pp. xx-xx). Publisher.",
+        "thesis": "Author, A. A. (Year). Title of dissertation [Doctoral dissertation, Institution]. Repository.",
+        "web": "Author, A. A. (Year, Month Day). Title. Site Name. URL",
+        "preprint": "Author, A. A. (Year). Title [Preprint]. arXiv/DOI. URL"
+      },
+      "date": "(Year, Month Day) 或 (Year)；卷号斜体，期号圆括号不斜体",
+      "doi_rule": "DOI 以 https://doi.org/ 完整形式给出"
+    }
+  },
+  "field_mapping": {
+    "from_bibtex": {"author": "author", "title": "title", "journal": "journal/booktitle",
+                    "year": "year", "volume": "volume", "number": "number/issue",
+                    "pages": "pages", "doi": "doi", "url": "url"},
+    "from_ris": {"author": "AU", "title": "TI/T1", "journal": "JO/JF/T2",
+                 "year": "PY/Y1", "volume": "VL", "number": "IS",
+                 "pages": "SP-EP", "doi": "DO", "url": "UR"},
+    "required_for_verify": ["title", "authors", "year", "doi_or_journal"],
+    "never_fabricate": ["doi", "journal", "volume", "issue", "pages", "publisher", "publication_date"]
+  },
+  "language_mixing": {
+    "rule": "中文文献用中文标点并按 GB/T 7714 中文规则；外文文献保持原文题名，采用对应语言的标点与大小写；混排时逐条保持各自语言规范，不强制统一为单一语言标点。"
+  },
+  "citation_style_detection": {
+    "numeric_markers": ["[1]", "[1,2]", "[1-3]", "[1、2]", "[12]"],
+    "author_year_markers": ["(Smith, 2020)", "Smith (2020)", "(Zhang et al., 2019)"],
+    "footnote_markers": ["[^1]"],
+    "default_when_unknown": "GB/T 7714—2015 顺序编码制（中文学术写作常见默认）"
+  }
+}

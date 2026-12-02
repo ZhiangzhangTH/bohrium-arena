@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "intro-related-work-writer result.json",
+  "type": "object",
+  "required": ["case_id", "status", "case_status", "parse", "main_result", "contract_fields", "sources", "uncertainty", "change_records"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
+    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
+    "parse": {
+      "type": "object",
+      "required": ["status", "materials_total", "materials_parsed", "errors"],
+      "properties": {
+        "status": {"enum": ["ok", "partial", "failed"]},
+        "materials_total": {"type": "integer"},
+        "materials_parsed": {"type": "integer"},
+        "errors": {"type": "array"}
+      }
+    },
+    "answers": {"type": "array"},
+    "main_result": {
+      "type": "object",
+      "required": ["background", "related_work", "research_gap", "contributions", "citation_anchors"]
+    },
+    "contract_fields": {"type": "object", "description": "全部原始output_contract字段；同时镜像到result根目录"},
+    "missing_information": {"type": "array", "items": {"type": "object", "required": ["field", "reason", "required_action", "status"]}},
+    "validation_errors": {"type": "array"},
+    "literature_records": {"type": "array"},
+    "sources": {"type": "array", "items": {"type": "object", "required": ["source_id", "kind", "material"]}},
+    "uncertainty": {"type": "array"},
+    "artifacts": {"type": "object"},
+    "delivery": {"type": "object"},
+    "change_records": {"type": "array", "items": {"type": "object"}},
+    "generated_at": {"type": "string"}
+  }
+}

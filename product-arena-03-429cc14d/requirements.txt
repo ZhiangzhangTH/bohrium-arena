@@ -1,0 +1,4 @@
+# citation-manager runtime dependencies (tested locally on Python 3.11.9 / Windows 11, 2026-12).
+# Only python-docx is required; BibTeX/RIS/JSON parsing and citation extraction use the
+# Python standard library so no extra binary or network dependency is introduced.
+python-docx>=1.0.0

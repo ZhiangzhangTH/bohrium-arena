@@ -1,0 +1,14 @@
+[
+  {
+    "question": "逐字复制 case.json 中 questions 的条目",
+    "answer": "直接完整回答；每个设置、数值和实验结论均回源",
+    "evidence": [
+      {
+        "source_id": "实际材料相对路径#L行号、#page页码或结构化路径",
+        "quote": "从该来源原样摘录的短引；结构化值保留路径和原始标量",
+        "verified": true
+      }
+    ],
+    "uncertainty": "无则空字符串；配置冲突、未执行或材料缺口须明确说明"
+  }
+]

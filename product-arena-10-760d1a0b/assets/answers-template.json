@@ -1,0 +1,14 @@
+[
+  {
+    "question": "<逐字复制 task.md 或 case.json 中的问题>",
+    "answer": "<完整回答；只写材料支持的内容，涉及数值须能在 evidence 中找到>",
+    "evidence": [
+      {
+        "source_id": "<论文标识：primary/secondary 或 corpus-manifest 中的 source_id>",
+        "paragraph_id": "<JATS 段落 ID，如 p3 或 sec2-para1>",
+        "quote": "<从正文中原样摘录的短引，用于定位；不要改写>"
+      }
+    ],
+    "uncertainty": "<材料未直接说明、源内冲突、转述 vs 直接实验等；没有则写空字符串>"
+  }
+]

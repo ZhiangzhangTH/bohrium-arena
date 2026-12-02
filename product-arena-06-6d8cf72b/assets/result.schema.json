@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "paper-structured-notes/result/2.0",
+  "title": "paper-structured-notes result.json (output_contract keys mirrored at root)",
+  "type": "object",
+  "required": ["case_id", "status", "case_status", "parse", "main_result", "sources", "uncertainty", "change_records", "contract_fields", "missing_information"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
+    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
+    "parse": {
+      "type": "object", "required": ["status"],
+      "properties": {"status": {"enum": ["ok", "partial", "failed"]}, "pages": {"type": "integer"},
+                   "blocks": {"type": "integer"}, "sections": {"type": "integer"}}
+    },
+    "task": {"type": "string"},
+    "input": {"type": "object"},
+    "answers": {"type": "array", "items": {"$ref": "#/definitions/answer"}},
+    "main_result": {
+      "type": "object",
+      "required": ["sections", "section_aligned_notes", "paper_card", "knowledge_points", "source_backlinks"],
+      "properties": {
+        "title": {"type": "string"}, "authors": {"type": "array", "items": {"type": "string"}},
+        "abstract": {"type": "string"}, "sections": {"type": "array"},
+        "tables": {"type": "array"}, "logical_tables": {"type": "array"},
+        "equations": {"type": "array"}, "references": {"type": "array"},
+        "figures": {"type": "array"}, "running_heads": {"type": "array"},
+        "blocks": {"type": "array"}, "markdown": {"type": "string"},
+        "section_aligned_notes": {"type": "array", "items": {"$ref": "#/definitions/section_note"}},
+        "paper_card": {"type": "object"},
+        "knowledge_points": {"type": "array", "items": {"$ref": "#/definitions/knowledge_point"}},
+        "source_backlinks": {"type": "array", "items": {"$ref": "#/definitions/backlink"}}
+      }
+    },
+    "quality": {"type": "object"},
+    "sources": {"type": "array", "items": {"$ref": "#/definitions/source"}},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "artifacts": {"type": "object"}, "contract_fields": {"type": "object"},
+    "contract_provenance": {"type": "object"}, "delivery": {"type": "object"},
+    "notes_validation": {"type": "object"},
+    "missing_information": {"$ref": "#/definitions/missing_information"},
+    "change_records": {"type": "array", "items": {"type": "object"}},
+    "runtime_seconds": {"type": "number"}
+  },
+  "definitions": {
+    "missing_information": {
+      "type": "object", "required": ["count", "items"],
+      "properties": {
+        "count": {"type": "integer"},
+        "items": {"type": "array", "items": {
+          "type": "object", "required": ["field", "reason", "required", "blocking", "action"],
+          "properties": {"field": {"type": "string"}, "reason": {"type": "string"},
+                         "required": {"type": "boolean"}, "blocking": {"type": "boolean"},
+                         "action": {"type": "string"}, "phase": {"type": "string"}}
+        }}
+      }
+    },
+    "evidence": {
+      "type": "object", "required": ["quote", "verified"],
+      "properties": {"quote": {"type": "string", "minLength": 8}, "source_id": {"type": "string"},
+                     "page": {"type": ["integer", "null"]}, "bbox": {"type": ["array", "null"]},
+                     "kind": {"type": "string"}, "section": {"type": "string"},
+                     "verified": {"type": "boolean"}, "match_type": {"enum": ["exact", "whitespace_normalized", "none"]},
+                     "note": {"type": "string"}}
+    },
+    "answer": {
+      "type": "object", "required": ["question", "answer", "evidence"],
+      "properties": {"question": {"type": "string"}, "answer": {"type": "string"},
+                     "uncertainty": {"type": "string"},
+                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
+    },
+    "section_note": {
+      "type": "object", "required": ["section_id", "section", "order", "evidence"],
+      "properties": {"id": {"type": "string"}, "section_id": {"type": "string"},
+                     "section": {"type": "string"}, "order": {"type": "integer"},
+                     "purpose": {"type": "string"}, "method": {"type": "string"},
+                     "result": {"type": "string"}, "conclusion": {"type": "string"},
+                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
+    },
+    "knowledge_point": {
+      "type": "object", "required": ["id", "type", "term", "statement", "evidence"],
+      "properties": {"id": {"type": "string"}, "type": {"enum": ["concept", "variable", "method", "conclusion", "term"]},
+                     "term": {"type": "string"}, "aliases": {"type": "array", "items": {"type": "string"}},
+                     "statement": {"type": "string"},
+                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
+    },
+    "backlink": {
+      "type": "object", "required": ["note_ref", "note_kind", "quote", "verified"],
+      "properties": {"note_ref": {"type": "string"}, "note_kind": {"type": "string"},
+                     "source_id": {"type": ["string", "null"]}, "quote": {"type": "string"},
+                     "page": {"type": ["integer", "null"]}, "bbox": {"type": ["array", "null"]},
+                     "kind": {"type": "string"}, "section": {"type": "string"},
+                     "verified": {"type": "boolean"}, "match_type": {"type": "string"}, "note": {"type": "string"}}
+    },
+    "source": {
+      "type": "object", "required": ["id", "page", "bbox"],
+      "properties": {"id": {"type": "string"}, "page": {"type": "integer", "minimum": 1},
+                     "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                     "kind": {"type": "string"}, "section": {"type": "string"}, "text": {"type": "string"}}
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "schema": "literature-kg/entity-vocab/1.0",
+  "purpose": "受控实体类型词表。实体必须对应论文中真实出现的科研对象，不得凭常识补全；若对象在原文仅以缩写出现，缩写列入 aliases，canonical 优先使用原文明确的全称或最稳定的写法。",
+  "types": {
+    "researcher": {
+      "description": "研究者/作者/机构人员，或论文明确引用的他人工作主体。",
+      "examples": ["论文作者", "被比较方法的提出者", "综述中明确提及的研究者"]
+    },
+    "material": {
+      "description": "材料/数据集/样本/化合物/设备/队列等具体对象实例。",
+      "examples": ["数据集名称", "化合物名称", "实验样本队列", "物理样品"]
+    },
+    "method": {
+      "description": "方法/算法/模型/流程/协议/框架。",
+      "examples": ["模型名称", "算法名称", "实验协议", "采样方法"]
+    },
+    "task": {
+      "description": "任务/研究问题/应用场景/被研究现象。",
+      "examples": ["分类任务", "回归任务", "疾病预测场景"]
+    },
+    "metric": {
+      "description": "评价指标/测量量/统计量。",
+      "examples": ["F1", "准确率", "AUC", "某物理量"]
+    },
+    "conclusion": {
+      "description": "结论/发现/断言；必须绑定原文段落，区分作者自述与他人转述。",
+      "examples": ["某方法在条件下优于某基线", "某相关性结论"]
+    },
+    "other": {
+      "description": "不属于上述类型的科研对象；必须在 note 中说明归类理由。",
+      "examples": []
+    }
+  },
+  "field_spec": {
+    "id": "全局唯一节点 id，如 e1",
+    "canonical": "规范化主名（去别名后的统一写法）",
+    "aliases": "别名/缩写/大小写/全简称变体列表",
+    "type": "受控类型之一",
+    "source_id": "论文标识（来自 corpus-manifest 或 primary/secondary 的 source_id/DOI）",
+    "paragraph_id": "JATS 段落 ID，不是 PDF 页码；本包无 PDF 页码",
+    "quote": "原文短引，逐字摘录，用于回查",
+    "paper": "primary | secondary（可选，便于跨篇区分）",
+    "note": "可选：同名冲突、缩写说明、归类理由等"
+  },
+  "rules": [
+    "同名冲突：不同论文中的同名对象不得仅凭名称合并，须有原文证据表明指代同一实例。",
+    "大小写/全简称变体：列入 aliases，不新建节点；合并须写入 merge_conflict_records。",
+    "综述转述：他人转述的结论不当作本文直接实验结论；type 仍可为 conclusion，但 note/strength 需标注转述。",
+    "不推断数值：不提供底层临床/实验数据时不推断其中的数值。"
+  ]
+}

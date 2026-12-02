@@ -1,0 +1,13 @@
+[
+  {
+    "question": "<题干原文，逐字复制 task.md 或 case.json 中的问题>",
+    "answer": "<完整、直接回答；只写稿件与文献库支持的内容，数值与引用必须能在 evidence 中定位>",
+    "evidence": [
+      {
+        "quote": "<从稿件或文献库中原样摘录的句子/字段，用于定位；不要改写>",
+        "source_id": "<可选：citation_sites.json 的 s12/m3，或 references_normalized.json 的 bib:key>"
+      }
+    ],
+    "uncertainty": "<可选：材料未直接说明、条目字段缺失、DOI 无法本地核验等；写不清就写在这里>"
+  }
+]
