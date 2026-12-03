@@ -384,9 +384,21 @@ def dedupe_bindings(bindings: list) -> list[dict]:
 
 
 def sources_from_paragraphs(paragraphs: list[dict]) -> list[dict]:
+    # Full JATS paragraphs belong in work/paragraphs.jsonl, not duplicated in
+    # the verifier-facing result.json.
     return [{"source_id": p.get("source_id", ""), "paragraph_id": p.get("paragraph_id", ""),
-             "kind": "jats_paragraph", "section": p.get("section", ""), "text": p.get("text", "")}
-            for p in paragraphs]
+             "kind": "jats_paragraph", "section": p.get("section", ""),
+             "quote": str(p.get("text") or "")[:300]} for p in paragraphs]
+
+
+def write_paragraph_indexes(work_dir: Path, paragraphs: list[dict]) -> None:
+    index = [{"source_id": p.get("source_id", ""), "paragraph_id": p.get("paragraph_id", ""),
+              "section": p.get("section", ""), "char_count": len(str(p.get("text") or ""))}
+             for p in paragraphs]
+    safe_write(work_dir / "paragraph_index.json", index)
+    with (work_dir / "paragraphs.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
+        for paragraph in paragraphs:
+            handle.write(json.dumps(paragraph, ensure_ascii=False) + "\n")
 
 
 def graph_issues(graph: dict) -> list[str]:
@@ -477,6 +489,11 @@ def run(args) -> int:
         return 1
     task_path = input_dir / "task.md"
     task_text = task_path.read_text(encoding="utf-8") if task_path.is_file() else ""
+    early = base_result(case, task_text)
+    early["missing_information"] = [missing_object(key, "first_pass", "two-paper indexing is in progress")
+                                    for key in contract_of(case)]
+    early["uncertainty"] = ["early contract checkpoint; two-paper indexing has not completed"]
+    safe_write(output_dir / "result.json", early)
     cache_path = work_dir / "parse.json"
     if args.reuse and cache_path.is_file():
         cached = load_json(cache_path, {})
@@ -489,6 +506,7 @@ def run(args) -> int:
                                                    by_name.get("primary-material.json"), by_name.get("secondary-material.json"), case)
         safe_write(cache_path, {"case_id": case.get("case_id") or case.get("id"), "case": case,
                                 "material": material_records, "paragraphs": paragraphs, "papers": papers})
+    write_paragraph_indexes(work_dir, paragraphs)
     result = base_result(case, task_text)
     parsed_count = sum(bool(r.get("parsed")) for r in material_records)
     source_ids = {p.get("source_id") for p in paragraphs}
@@ -523,6 +541,8 @@ def run(args) -> int:
         result["uncertainty"].append("skeleton is intentionally incomplete; populate contract_values.json and answers.json, then run --reuse")
         safe_write(output_dir / "result.json", result)
         result["delivery"] = audit(result, output_dir, [])
+        result["verification"] = {"schema": "literature-kg/verification/1.0",
+                                  "summary": result["delivery"]["summary"], "checks": result["delivery"]["checks"]}
         safe_write(output_dir / "result.json", result)
         print(f"case_status=incomplete parse={parse_status} papers={len(papers)} paragraphs={len(paragraphs)}")
         return 0
@@ -618,6 +638,8 @@ def run(args) -> int:
     result["runtime_seconds"] = round(time.time() - started, 3)
     safe_write(output_dir / "result.json", result)
     result["delivery"] = audit(result, output_dir, files)
+    result["verification"] = {"schema": "literature-kg/verification/1.0",
+                              "summary": result["delivery"]["summary"], "checks": result["delivery"]["checks"]}
     safe_write(output_dir / "result.json", result)
     print(f"case_status={result['case_status']} parse={parse_status} entities={len(entities)} "
           f"relations={len(relations)} queries={len(executed_queries)} evident={len(successful_evident_queries)}")

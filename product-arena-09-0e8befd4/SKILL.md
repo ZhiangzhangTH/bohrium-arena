@@ -25,7 +25,7 @@ description: 将真实科研 PDF 或结构化文本中的结论拆成单一、�
    python /skills/weekly-skill/scripts/main.py
    ```
 
-   读取 `/app/output/result.json`、`document.md` 和 `/app/work/parse.json`。骨架中的全部契约键当前为 `null`，这是待办而非事实；PDF 的 `pN-bM` 是解析块 ID，`page` 是原 PDF 的 1-based 物理页。扫描页、低覆盖率、OCR 和字体问题保留在 `parse` 与 `uncertainty`。
+   读取 `/app/output/result.json`、`work/source_index.json` 和按需选取的 `work/sources.jsonl` 行。脚本在解析前先写全键检查点；`result.json.sources` 仅保留定位与 300 字符短引，完整原文只在工作区索引中。不要一次性读取体量较大的 `work/parse.json` 或 `document.md`；先按 source_id、页码和章节选取相关段，再回读必要原文。PDF 的 `pN-bM` 是解析块 ID，`page` 是原 PDF 的 1-based 物理页。扫描页、低覆盖率、OCR 和字体问题保留在 `parse` 与 `uncertainty`。
 
 2. **逐段拆成原子断言**
 
@@ -85,7 +85,7 @@ description: 将真实科研 PDF 或结构化文本中的结论拆成单一、�
 3. **回源性**：每个 binding 的 `verified=true`，`source_id`、非空 `position`、字符范围与索引一致；抽样人工对照原文，尤其检查主体与关系方向。
 4. **来源完整性**：title/authors/year/version/DOI/URL/identifier/hash/license 字段均存在；未报告与不确定值进入 `uncertainty`，置信度写 `confidence_basis` 而非无依据高分。
 5. **契约与状态**：根字段与 `contract_fields` 深相等；首遍 `incomplete`，第二遍必填缺失 `blocked`，部分解析或未解决错误 `incomplete`，只有无缺口、无错误且 quote 全通过才可 `complete`。
-6. **机器可读性**：实际解析 JSON，确认 `count == len(nanopublications)`、ID 唯一、证据类型正确；读回 TriG 三个图及 quote/provenance/publication info，重复运行同一内容时 ID 不变。
+6. **机器可读性**：实际解析 JSON，确认 `count == len(nanopublications)`、ID 唯一、证据类型正确；读回 TriG 三个图及 quote/provenance/publication info，重复运行同一内容时 ID 不变。`result.json.verification` 逐项列出实际检查、pass/fail 与统计，和 `delivery_report.json` 一致。
 
 ## Failure modes
 

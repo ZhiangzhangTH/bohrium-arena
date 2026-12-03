@@ -25,7 +25,7 @@ description: 从两篇独立结构化 JATS 论文（primary-material.json 与 se
    python /skills/weekly-skill/scripts/main.py
    ```
 
-   读取 `/app/work/parse.json` 的 `papers`、`paragraphs`、材料哈希与 `/app/output/result.json`。核对恰好两个独立 `source_id` 的覆盖情况；若只有一篇可解析，`parse.status=partial`，不得用另一篇补齐。段落位置是 JATS ID，不创建页码。
+   读取 `/app/work/paragraph_index.json`、按需选取的 `work/paragraphs.jsonl` 行、材料哈希与 `/app/output/result.json`。脚本在索引前先写全键检查点；`result.json.sources` 仅保留定位与 300 字符短引。不要一次性读取体量较大的 `work/parse.json`；先按 source_id、paragraph_id 和章节选择段落，再回读必要原文。核对恰好两个独立 `source_id` 的覆盖情况；若只有一篇可解析，`parse.status=partial`，不得用另一篇补齐。段落位置是 JATS ID，不创建页码。
 
 2. **抽取有原文依据的节点与边**
 
@@ -86,7 +86,7 @@ description: 从两篇独立结构化 JATS 论文（primary-material.json 与 se
 3. **对齐不滥用**：每个 merged/keep_separate 都有 basis 和已验证 evidence；不同样品、条件、数据集实例或数值仍保持不同节点/边，通用术语不被当成同一物理实例。
 4. **证据闭环**：每个实质节点/边至少有对应 source_binding，`source_id+paragraph_id+quote` 均非空且 `verified=true`；抽查原文短引确实支持目标而非仅共现。
 5. **查询真实执行**：至少3条结果同时满足 `executed_by=scripts/query.py`、`status=ok`、非空 evidence、闭合 nodes+edges 子图；实际解析 `query_results.json`，路径方向和 metric 条件人工抽查。
-6. **契约与机器导出**：根与 `contract_fields` 深相等，缺失对象与 blocked 一致；实际解析 graph.json 和 GraphML，文件计数与 nodes/edges/queries 一致。首遍 incomplete、部分解析或查询/回源问题 incomplete，不得假报 complete。
+6. **契约与机器导出**：根与 `contract_fields` 深相等，缺失对象与 blocked 一致；实际解析 graph.json 和 GraphML，文件计数与 nodes/edges/queries 一致。首遍 incomplete、部分解析或查询/回源问题 incomplete，不得假报 complete。`result.json.verification` 逐项列出实际检查、pass/fail 与统计，和 `delivery_report.json` 一致。
 7. **可重复与增量**：同一输入重跑保留既有节点/边 ID；新增论文追加 source_id 与 papers，新增、merged、keep_separate 和冲突均写 change/merge 记录，不为整洁而删除冲突。
 
 ## Failure modes

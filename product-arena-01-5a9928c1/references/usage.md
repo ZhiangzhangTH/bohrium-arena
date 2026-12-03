@@ -10,7 +10,7 @@ python /skills/weekly-skill/scripts/main.py --input /input --output /app/output 
 python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
 ```
 
-第一遍立即写全契约键的 `incomplete result.json`；第二遍使用 `--reuse`。只有缓存中的 `case_id` 与实际材料 SHA-256 清单完全一致才复用，否则重新解析。`--ocr auto|force|never` 控制扫描页策略，默认 `never`，无文字层不会猜写。
+第一遍在 PDF 解析前先写全契约键的 `incomplete result.json` 检查点，随后建立段号和术语索引；首遍不生成可选 Office 文件。第二遍使用 `--reuse`，此时才生成双语与术语 DOCX/CSV。只有缓存中的 `case_id` 与实际材料 SHA-256 清单完全一致才复用，否则重新解析。`--ocr auto|force|never` 控制扫描页策略，默认 `never`，无文字层不会猜写。默认安装仅需 `requirements.txt`；确需 OCR 时另装 `requirements-ocr.txt`。
 
 ## 输入与文件
 
@@ -20,7 +20,7 @@ python /skills/weekly-skill/scripts/main.py --input /input --output /app/output 
 - `bilingual_translation.docx`：按原章节分表的段号、原文、译文、译法依据。
 - `terminology_table.docx`、`.csv`：可编辑术语表；CSV 是 UTF-8 BOM 的真实逗号分隔文件。
 - `terminology_lock.json`：源变体、批准译名表层、真实出现段号和锁哈希。
-- `document.json`、`quality.json`、`delivery_report.json`：解析缓存副本、保真检查与交付审计。
+- `document.json`、`quality.json`、`delivery_report.json`：解析缓存副本、保真检查与交付审计；`result.json.verification` 同步列出实际执行的检查、状态和统计。
 
 ## `work/contract_values.json`
 

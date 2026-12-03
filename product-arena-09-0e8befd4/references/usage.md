@@ -4,14 +4,15 @@
 
 ```bash
 python /skills/weekly-skill/scripts/main.py
-# Agent 读 output/document.md、work/parse.json，写下面两个真实工作文件
+# Agent 读 work/source_index.json，按需读取 work/sources.jsonl 中的相关行，
+# 不要一次性读入完整 work/parse.json 或 document.md；写下面两个真实工作文件
 python /skills/weekly-skill/scripts/main.py --reuse
 python /skills/weekly-skill/scripts/export_nanopub.py \
   --result /app/output/result.json --out /app/output/nanopublications.json \
   --trig /app/output/nanopublications.trig
 ```
 
-第一遍只解析并建立骨架：`case_status=incomplete`，所有原始 `output_contract` 键在根和 `contract_fields` 中均为 null，`missing_information` 说明等待第二遍。第二遍缺少必填值时，相应键仍为 null/空容器，`missing_information[]` 为含 `field/required/phase/reason/action` 的对象，状态为 `blocked`。解析状态独立使用 `parse.status=ok|partial|failed`。
+第一遍在解析前先写检查点，随后只解析并建立骨架：`case_status=incomplete`，所有原始 `output_contract` 键在根和 `contract_fields` 中均为 null，`missing_information` 说明等待第二遍。`work/source_index.json` 是紧凑定位索引，`work/sources.jsonl` 每行保留一条完整来源；`result.json.sources` 仅保留 300 字符短引，避免重复整篇原文。第二遍缺少必填值时，相应键仍为 null/空容器，`missing_information[]` 为含 `field/required/phase/reason/action` 的对象，状态为 `blocked`。解析状态独立使用 `parse.status=ok|partial|failed`。默认安装仅需 `requirements.txt`，OCR 另装 `requirements-ocr.txt`。
 
 ## work/contract_values.json
 
@@ -65,7 +66,7 @@ python /skills/weekly-skill/scripts/export_nanopub.py \
 
 ## 自动检查与状态
 
-脚本检查：强因果/对比但无条件与限定（overbroad）、无证据或过短间接证据、quote 未回源、主体不在引文、缺 source/position、谓词不在词表、主客体相同。error 级问题或任何 quote 未验证使 case 至多为 incomplete；第二遍必填缺失为 blocked；全部解析失败为 failed。
+脚本检查：强因果/对比但无条件与限定（overbroad）、无证据或过短间接证据、quote 未回源、主体不在引文、缺 source/position、谓词不在词表、主客体相同。`result.json.verification` 与 `delivery_report.json` 同步列出实际执行的检查及 pass/fail。error 级问题或任何 quote 未验证使 case 至多为 incomplete；第二遍必填缺失为 blocked；全部解析失败为 failed。
 
 ## JSON 与 TriG
 

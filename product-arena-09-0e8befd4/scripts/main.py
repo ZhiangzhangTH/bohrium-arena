@@ -208,6 +208,25 @@ def paragraphs_from_material(material: list[dict]) -> list[dict]:
     return paragraphs
 
 
+def compact_sources(sources: list[dict]) -> list[dict]:
+    """Keep delivery JSON bounded; full text remains in work/sources.jsonl."""
+    compact = []
+    for source in sources:
+        item = {key: value for key, value in source.items() if key != "text"}
+        item["quote"] = str(source.get("text") or "")[:300]
+        compact.append(item)
+    return compact
+
+
+def write_source_indexes(work_dir: Path, sources: list[dict]) -> None:
+    index = [{key: value for key, value in source.items() if key != "text"}
+             | {"char_count": len(str(source.get("text") or ""))} for source in sources]
+    safe_write(work_dir / "source_index.json", index)
+    with (work_dir / "sources.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
+        for source in sources:
+            handle.write(json.dumps(source, ensure_ascii=False) + "\n")
+
+
 def auto_provenance(material: list[dict]) -> dict:
     prov = {"title": "", "authors": [], "year": "", "version": "", "source_type": "",
             "doi": "", "url": "", "identifier": "", "input_path": "", "source_sha256": "", "license": ""}
@@ -447,6 +466,11 @@ def run(args) -> int:
         return 1
     task_path = input_dir / "task.md"
     task_text = task_path.read_text(encoding="utf-8") if task_path.is_file() else ""
+    early = base_result(case, task_text)
+    early["missing_information"] = [missing_object(key, "first_pass", "source parsing is in progress")
+                                    for key in contract_of(case)]
+    early["uncertainty"] = ["early contract checkpoint; source parsing has not completed"]
+    safe_write(output_dir / "result.json", early)
     cache_path = work_dir / "parse.json"
     if args.reuse and cache_path.is_file():
         cached = load_json(cache_path, {})
@@ -455,6 +479,7 @@ def run(args) -> int:
         material = [ingest(path, args.ocr) for path in find_material(input_dir)]
         safe_write(cache_path, {"case_id": case.get("case_id") or case.get("id"), "case": case, "material": material})
     sources = paragraphs_from_material(material)
+    write_source_indexes(work_dir, sources)
     parsed_count = sum(bool(record.get("parsed")) for record in material)
     if not material or parsed_count == 0 or not sources:
         parse_status = "failed"
@@ -466,7 +491,7 @@ def run(args) -> int:
     result["parse"] = {"status": parse_status, "materials": len(material), "parsed_materials": parsed_count,
                        "details": [{"name": m.get("name"), "status": m.get("parse_status"),
                                     "sha256": m.get("sha256"), "error": m.get("error", "")} for m in material]}
-    result["sources"] = sources
+    result["sources"] = compact_sources(sources)
     result["uncertainty"] = [f"{m.get('name')}: {m.get('error') or 'partial parse'}"
                              for m in material if not m.get("parsed") or m.get("parse_status") == "partial"]
     for record in material:
@@ -490,6 +515,8 @@ def run(args) -> int:
         safe_write(output_dir / "document.json", {"material": material, "sources": sources})
         (output_dir / "document.md").write_text(render_document_md(sources), encoding="utf-8")
         result["delivery"] = audit(result, output_dir, [])
+        result["verification"] = {"schema": "nanopub-extractor/verification/1.0",
+                                  "summary": result["delivery"]["summary"], "checks": result["delivery"]["checks"]}
         safe_write(output_dir / "result.json", result)
         print(f"case_status=incomplete parse={parse_status} contract=0/{len(contract)} sources={len(sources)}")
         return 0
@@ -557,6 +584,8 @@ def run(args) -> int:
     result["uncertainty"].append("DOCX PDF/PNG preview was not rendered by this script; use the runtime office-renderer when required")
     result["change_records"].append({"at": now(), "event": "exports_written", "formats": ["json", "trig"]})
     result["delivery"] = audit(result, output_dir, list(result["artifacts"].values()))
+    result["verification"] = {"schema": "nanopub-extractor/verification/1.0",
+                              "summary": result["delivery"]["summary"], "checks": result["delivery"]["checks"]}
     safe_write(output_dir / "result.json", result)
     print(f"case_status={result['case_status']} parse={parse_status} assertions={len(assertions)} "
           f"bindings={len(bindings)} missing={len(missing)} delivery={result['delivery']['status']}")

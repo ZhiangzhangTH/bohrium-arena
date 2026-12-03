@@ -10,11 +10,12 @@ Python ≥3.10；DOCX 可选依赖见 `requirements.txt`。默认输入 `/input`
 
 ```bash
 python /skills/weekly-skill/scripts/main.py
-# Agent 读 work/parse.json 和原始材料，写 contract_values.json / answers.json
+# Agent 读 work/paragraph_index.json，按需读取 work/paragraphs.jsonl 的相关行，
+# 不要一次性读入完整 work/parse.json；写 contract_values.json / answers.json
 python /skills/weekly-skill/scripts/main.py --reuse
 ```
 
-首遍写 `case_status=incomplete` 骨架及 JATS 段落索引，原始 `output_contract` 键在 result 根与 `contract_fields` 中都为 null。第二遍必填值缺失时写显式 `missing_information[]` 对象并 `blocked`；`parse.status=ok|partial|failed` 始终独立。
+首遍在索引前先写检查点，随后写 `case_status=incomplete` 骨架及 JATS 段落索引，原始 `output_contract` 键在 result 根与 `contract_fields` 中都为 null。`work/paragraph_index.json` 是紧凑定位索引，`work/paragraphs.jsonl` 每行保留一条完整段落；`result.json.sources` 仅保留 300 字符短引。第二遍必填值缺失时写显式 `missing_information[]` 对象并 `blocked`；`parse.status=ok|partial|failed` 始终独立。
 
 ## contract_values.json 形状
 
@@ -84,6 +85,6 @@ python /skills/weekly-skill/scripts/kg_export.py \
 
 ## 验证与限制
 
-检查双 source_id、第二篇元数据独立、节点/边无重复或悬空、全部 quote 在声明段落命中、merge/no-merge 均有依据、至少3个真实 ok 证据查询、根契约镜像和 GraphML 可解析。部分解析、未命中、查询不足或图完整性问题至多 incomplete；第二遍必填缺失 blocked；顶层异常 failed 且退出1。
+检查双 source_id、第二篇元数据独立、节点/边无重复或悬空、全部 quote 在声明段落命中、merge/no-merge 均有依据、至少3个真实 ok 证据查询、根契约镜像和 GraphML 可解析。`result.json.verification` 与 `delivery_report.json` 同步列出实际执行的检查及 pass/fail。部分解析、未命中、查询不足或图完整性问题至多 incomplete；第二遍必填缺失 blocked；顶层异常 failed 且退出1。
 
 不解析 PDF 像素，不推断未提供图片、补充附件或底层实验/临床数据。行内公式与上下标可能线性化，应用 publisher XML 核对。DOCX 的 PDF/PNG 预览由运行时渲染器实际生成；脚本不伪造预览。

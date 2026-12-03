@@ -870,6 +870,18 @@ def main(argv=None) -> int:
         return 0
     task_path = input_dir / "task.md"
     task_text = task_path.read_text(encoding="utf-8", errors="replace") if task_path.is_file() else ""
+    # Persist a contract-complete checkpoint before PDF parsing or optional renderers.
+    # A parser crash must leave a useful result rather than no deliverable at all.
+    early = compose(case, [], [], [], [], {}, task_text, False)
+    early["status"] = early["case_status"] = "incomplete"
+    early["parse"]["status"] = "partial"
+    early["uncertainty"].append("source parsing is in progress; this is an early contract checkpoint")
+    for item in early["missing_information"]["items"]:
+        item["blocking"] = False
+    early.pop("_terminology_lock", None)
+    early.pop("_bilingual_build", None)
+    early.pop("_terms_build", None)
+    safe_write(output_dir / "result.json", early)
     material_paths = find_material(input_dir)
     manifest = _manifest(material_paths)
     case_id = str(case.get("case_id") or case.get("id") or "unknown")
@@ -925,8 +937,15 @@ def main(argv=None) -> int:
             missing.append(missing_item(f"answers[{i}]", "answer is empty, has no evidence, or has an unverified quote", args.reuse,
                                         "use a quote actually present in the cited source block"))
 
-    artifact_names, artifact_errors = build_artifacts(
-        material, plan, result.pop("_bilingual_build"), result.pop("_terms_build"), case_id, output_dir)
+    if args.reuse:
+        artifact_names, artifact_errors = build_artifacts(
+            material, plan, result.pop("_bilingual_build"), result.pop("_terms_build"), case_id, output_dir)
+    else:
+        # Pass 1 is only a fast checkpoint/index. Optional Office generation is
+        # deferred until Agent-supplied translations exist.
+        artifact_names, artifact_errors = [], []
+        result.pop("_bilingual_build", None)
+        result.pop("_terms_build", None)
     for error in artifact_errors:
         missing.append(missing_item("artifacts", error, args.reuse, "repair the DOCX/CSV dependency or spec and rerun"))
     lock = result.pop("_terminology_lock")
@@ -952,6 +971,9 @@ def main(argv=None) -> int:
         "translation_quality": result["translation_quality"],
     })
     report = audit(result, output_dir, missing, artifact_names)
+    result["verification"] = {"schema": "literature-translator/verification/1.0",
+                              "summary": report["summary"], "checks": report["checks"]}
+    safe_write(output_dir / "result.json", result)
     print(f"wrote {output_dir / 'result.json'} · case_status={result['case_status']} · parse={result['parse']['status']} · "
           f"missing={len(missing)} · paragraphs={result['plan'].get('translated_paragraphs')}/{result['plan'].get('total_paragraphs')} · "
           f"sources={len(result['sources'])} · delivery={report['status']}")

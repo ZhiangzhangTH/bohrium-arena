@@ -1,0 +1,3 @@
+# Optional only for --ocr auto/force on scanned PDFs; not needed by the default official run.
+rapidocr-onnxruntime>=1.4.4
+onnxruntime>=1.17

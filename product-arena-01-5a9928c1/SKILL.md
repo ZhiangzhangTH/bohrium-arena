@@ -22,7 +22,7 @@ description: 将真实科研 PDF 或结构化文本制成全文稳定段号、�
 
 ## Workflow
 
-1. **第一遍，立即保底**：运行 `python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work`。脚本解析实际材料，生成 `work/parse.json`、`translation_plan.json`、`terms.json` 和全键 `incomplete` 骨架。局部解析失败保留已有产物，不重开空结果。
+1. **第一遍，立即保底**：运行 `python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work`。脚本在解析前先写全键 `incomplete` 检查点，再解析实际材料并生成 `work/parse.json`、`translation_plan.json`、`terms.json` 和首遍骨架。首遍不生成可选 Office 文件；局部解析失败保留已有产物，不重开空结果。
 2. **固定全文段号**：按 `translation_plan.json` 的 `P1..Pn` 工作。每段有 `source_key/source_ids/page/pages/section/source_text`；跨页续段只在双向 continuation 标记、相邻页及句法条件同时成立时合并。`continuation_links` 记录前后页、源块及空格/连字符连接方式。不得自行重编号；缓存仅在 `case_id` 和全部材料 SHA-256 一致时复用。
 3. **确认并锁术语**：读 `terms.json`，逐条确认候选，补全译名并写 `work/contract_values.json`。每条必须有 `locked:true`、唯一 `term_id/term`、非空 `translation`；可写 `source_variants` 与批准的 `target_surface_forms`。脚本计算真实出现段号，源术语出现的每段译文必须含批准译名表层；冲突、未锁、漏用都会进入缺失对象并阻止 `complete`。
 4. **逐段翻译而非概括**：`bilingual_paragraphs` 用 `{P1:{translation,translation_basis,uncertain}}`。覆盖标题、作者、摘要、标题层级、正文、图注、表头/表格、公式、脚注和参考文献。公式/参考文献确需原样保留时写 `keep_original:true`，公式译文须与源式逐字符等价（允许空白差异），不得猜 LaTeX。
@@ -56,7 +56,7 @@ description: 将真实科研 PDF 或结构化文本制成全文稳定段号、�
 3. **术语锁执行**：译名非空且 `locked:true`，同词无冲突；标题、摘要、正文、图注和结论中每个源术语出现点均使用批准译名表层。
 4. **逐段保真**：比较数字/单位多重集合、方括号与作者—年份引用、图表/公式编号和受保护数学片段；任一缺失或额外值均失败，不能靠人工声明覆盖。
 5. **语义线索**：逐段检查否定、限定、模态/确定性和因果/让步提示词；源文出现而译文无对应表层时失败并定位段号，人工复核真实语义。
-6. **证据与真实文件**：问题全覆盖且 quote 可定位；DOCX 是有效 ZIP/Office 文档，CSV 以 UTF-8 BOM 和真实表头/记录写出，术语锁哈希与交付一致；检查未恢复页、OCR、图片表格等不确定性。
+6. **证据与真实文件**：问题全覆盖且 quote 可定位；DOCX 是有效 ZIP/Office 文档，CSV 以 UTF-8 BOM 和真实表头/记录写出，术语锁哈希与交付一致；检查未恢复页、OCR、图片表格等不确定性。`result.json.verification` 逐项列出实际检查、pass/fail 与统计，和 `delivery_report.json` 一致。
 
 ## Failure modes
 
