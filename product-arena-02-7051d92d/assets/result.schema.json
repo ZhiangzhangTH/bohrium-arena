@@ -2,37 +2,40 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "academic-polisher result.json",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "contract_fields", "sources", "uncertainty", "change_records", "missing_information"],
+  "required": ["case_id", "status", "main_result", "sources", "uncertainty", "change_records"],
   "properties": {
-    "case_id": {"type": "string"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status"],
-      "properties": {"status": {"enum": ["ok", "partial", "failed"]}}
-    },
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id"},
+    "status": {"enum": ["success", "partial", "failed"]},
     "task": {"type": "string"},
-    "answers": {"type": ["array", "object"]},
-    "main_result": {"type": "object", "description": "Mirrors every original output_contract key; unresolved values contain missing_information objects."},
-    "contract_fields": {"type": "object"},
-    "missing_information": {
+    "answers": {
+      "type": ["array", "object"],
+      "description": "每个问题的完整答案、证据及不确定性"
+    },
+    "main_result": {
+      "type": "object",
+      "description": "原 output_contract 每个键填入结构化结果；未提供时值为 <MISSING>"
+    },
+    "contract_fields": {"type": "object", "description": "main_result 的同义镜像"},
+    "sources": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["field", "reason"],
-        "properties": {"field": {"type": "string"}, "required": {"type": "boolean"}, "reason": {"type": "string"}, "needed_from": {"type": "string"}}
+        "required": ["source_id", "kind", "material", "quote"],
+        "properties": {
+          "source_id": {"type": "string"},
+          "kind": {"type": "string"},
+          "material": {"type": "string"},
+          "paragraph": {"type": "integer"},
+          "sentence": {"type": "integer"},
+          "quote": {"type": "string"}
+        }
       }
     },
-    "sources": {"type": "array", "items": {"type": "object", "required": ["source_id", "kind"]}},
     "uncertainty": {"type": "array", "items": {"type": "string"}},
     "uncertainties": {"type": "array", "items": {"type": "string"}},
-    "revision_validation": {"type": "object"},
-    "conservation": {"type": "object"},
     "artifacts": {"type": "object"},
     "preview_status": {"type": "string"},
-    "delivery": {"type": "object"},
-    "change_records": {"type": "array", "items": {"type": "object", "required": ["step", "status"]}},
+    "change_records": {"type": "array", "items": {"type": "object"}},
     "generated_at": {"type": "string"}
   }
 }

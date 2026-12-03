@@ -1,103 +1,106 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "paper-structured-notes/result/2.0",
-  "title": "paper-structured-notes result.json (output_contract keys mirrored at root)",
+  "title": "paper-structured-notes result.json",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "sources", "uncertainty", "change_records", "contract_fields", "missing_information"],
+  "required": ["case_id", "status", "main_result", "sources", "uncertainties", "contract_fields"],
   "properties": {
-    "case_id": {"type": "string"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object", "required": ["status"],
-      "properties": {"status": {"enum": ["ok", "partial", "failed"]}, "pages": {"type": "integer"},
-                   "blocks": {"type": "integer"}, "sections": {"type": "integer"}}
-    },
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id，或 PDF 文件名"},
+    "status": {"enum": ["success", "partial", "failed"]},
     "task": {"type": "string"},
-    "input": {"type": "object"},
-    "answers": {"type": "array", "items": {"$ref": "#/definitions/answer"}},
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "pages": {"type": "integer"},
+        "parsed_pages": {"type": "integer"}
+      }
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "evidence"],
+        "properties": {
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "uncertainty": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["quote", "verified"],
+              "properties": {
+                "quote": {"type": "string"},
+                "source_id": {"type": "string"},
+                "page": {"type": "integer"},
+                "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                "kind": {"type": "string"},
+                "verified": {"type": "boolean", "description": "引文是否在解析文本中逐字命中"},
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
     "main_result": {
       "type": "object",
-      "required": ["sections", "section_aligned_notes", "paper_card", "knowledge_points", "source_backlinks"],
       "properties": {
-        "title": {"type": "string"}, "authors": {"type": "array", "items": {"type": "string"}},
-        "abstract": {"type": "string"}, "sections": {"type": "array"},
-        "tables": {"type": "array"}, "logical_tables": {"type": "array"},
-        "equations": {"type": "array"}, "references": {"type": "array"},
-        "figures": {"type": "array"}, "running_heads": {"type": "array"},
-        "blocks": {"type": "array"}, "markdown": {"type": "string"},
-        "section_aligned_notes": {"type": "array", "items": {"$ref": "#/definitions/section_note"}},
-        "paper_card": {"type": "object"},
-        "knowledge_points": {"type": "array", "items": {"$ref": "#/definitions/knowledge_point"}},
-        "source_backlinks": {"type": "array", "items": {"$ref": "#/definitions/backlink"}}
+        "title": {"type": "string"},
+        "authors": {"type": "array", "items": {"type": "string"}},
+        "abstract": {"type": "string"},
+        "sections": {"type": "array"},
+        "tables": {"type": "array"},
+        "logical_tables": {"type": "array"},
+        "equations": {"type": "array"},
+        "references": {"type": "array"},
+        "figures": {"type": "array"},
+        "running_heads": {"type": "array"},
+        "blocks": {"type": "array"},
+        "markdown": {"type": "string"},
+        "section_aligned_notes": {"type": "array", "description": "按论文原有章节提炼目的/方法/结果/结论"},
+        "paper_card": {"type": "object", "description": "研究问题/数据/方法/主要发现/局限统一字段"},
+        "knowledge_points": {"type": "array", "description": "概念/变量/方法/结论条目"},
+        "source_backlinks": {"type": "array", "description": "笔记↔原文锚点，每条带 verified"}
       }
     },
-    "quality": {"type": "object"},
-    "sources": {"type": "array", "items": {"$ref": "#/definitions/source"}},
-    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "quality": {
+      "type": "object",
+      "properties": {
+        "pages": {"type": "integer"},
+        "digital_chars": {"type": "integer"},
+        "extracted_chars": {"type": "integer"},
+        "char_coverage": {"type": ["number", "null"]},
+        "order_violations": {"type": "integer"},
+        "tables": {"type": "integer"},
+        "equations": {"type": "integer"},
+        "references": {"type": "integer"},
+        "ocr_pages": {"type": "integer"},
+        "pages_without_text": {"type": "array", "items": {"type": "integer"}}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "每个 block 与表格的锚点，用于逐条回查",
+      "items": {
+        "type": "object",
+        "required": ["id", "page", "bbox"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^p\\d+-(b|t)\\d+$"},
+          "page": {"type": "integer", "minimum": 1},
+          "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+          "kind": {"type": "string"},
+          "section": {"type": "string"}
+        }
+      }
+    },
     "uncertainties": {"type": "array", "items": {"type": "string"}},
-    "artifacts": {"type": "object"}, "contract_fields": {"type": "object"},
-    "contract_provenance": {"type": "object"}, "delivery": {"type": "object"},
-    "notes_validation": {"type": "object"},
-    "missing_information": {"$ref": "#/definitions/missing_information"},
+    "artifacts": {"type": "object"},
+    "contract_fields": {"type": "object", "description": "原 output_contract 每个键的填充值"},
+    "contract_provenance": {"type": "object"},
+    "delivery": {"type": "object"},
     "change_records": {"type": "array", "items": {"type": "object"}},
     "runtime_seconds": {"type": "number"}
-  },
-  "definitions": {
-    "missing_information": {
-      "type": "object", "required": ["count", "items"],
-      "properties": {
-        "count": {"type": "integer"},
-        "items": {"type": "array", "items": {
-          "type": "object", "required": ["field", "reason", "required", "blocking", "action"],
-          "properties": {"field": {"type": "string"}, "reason": {"type": "string"},
-                         "required": {"type": "boolean"}, "blocking": {"type": "boolean"},
-                         "action": {"type": "string"}, "phase": {"type": "string"}}
-        }}
-      }
-    },
-    "evidence": {
-      "type": "object", "required": ["quote", "verified"],
-      "properties": {"quote": {"type": "string", "minLength": 8}, "source_id": {"type": "string"},
-                     "page": {"type": ["integer", "null"]}, "bbox": {"type": ["array", "null"]},
-                     "kind": {"type": "string"}, "section": {"type": "string"},
-                     "verified": {"type": "boolean"}, "match_type": {"enum": ["exact", "whitespace_normalized", "none"]},
-                     "note": {"type": "string"}}
-    },
-    "answer": {
-      "type": "object", "required": ["question", "answer", "evidence"],
-      "properties": {"question": {"type": "string"}, "answer": {"type": "string"},
-                     "uncertainty": {"type": "string"},
-                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
-    },
-    "section_note": {
-      "type": "object", "required": ["section_id", "section", "order", "evidence"],
-      "properties": {"id": {"type": "string"}, "section_id": {"type": "string"},
-                     "section": {"type": "string"}, "order": {"type": "integer"},
-                     "purpose": {"type": "string"}, "method": {"type": "string"},
-                     "result": {"type": "string"}, "conclusion": {"type": "string"},
-                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
-    },
-    "knowledge_point": {
-      "type": "object", "required": ["id", "type", "term", "statement", "evidence"],
-      "properties": {"id": {"type": "string"}, "type": {"enum": ["concept", "variable", "method", "conclusion", "term"]},
-                     "term": {"type": "string"}, "aliases": {"type": "array", "items": {"type": "string"}},
-                     "statement": {"type": "string"},
-                     "evidence": {"type": "array", "items": {"$ref": "#/definitions/evidence"}}}
-    },
-    "backlink": {
-      "type": "object", "required": ["note_ref", "note_kind", "quote", "verified"],
-      "properties": {"note_ref": {"type": "string"}, "note_kind": {"type": "string"},
-                     "source_id": {"type": ["string", "null"]}, "quote": {"type": "string"},
-                     "page": {"type": ["integer", "null"]}, "bbox": {"type": ["array", "null"]},
-                     "kind": {"type": "string"}, "section": {"type": "string"},
-                     "verified": {"type": "boolean"}, "match_type": {"type": "string"}, "note": {"type": "string"}}
-    },
-    "source": {
-      "type": "object", "required": ["id", "page", "bbox"],
-      "properties": {"id": {"type": "string"}, "page": {"type": "integer", "minimum": 1},
-                     "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
-                     "kind": {"type": "string"}, "section": {"type": "string"}, "text": {"type": "string"}}
-    }
   }
 }

@@ -1,0 +1,5 @@
+# intro-writer runtime dependencies (tested locally on Python 3.11.9, 2026-12).
+python-docx>=1.1.0
+# Optional: text extraction when a fact note is supplied as PDF. The kernel
+# degrades gracefully (records the file as unparsed) when pymupdf is absent.
+# pymupdf>=1.24.2

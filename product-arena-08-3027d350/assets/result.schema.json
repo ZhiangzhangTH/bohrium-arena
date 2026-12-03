@@ -2,16 +2,10 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "paper-evidence-slides result.json",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "sources", "quality", "uncertainty", "missing_information", "change_records"],
+  "required": ["case_id", "status", "main_result", "sources", "quality", "uncertainties"],
   "properties": {
     "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id，或 --case-id"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"], "description": "case_status 的兼容镜像"},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status"],
-      "properties": {"status": {"enum": ["ok", "partial", "failed"]}}
-    },
+    "status": {"enum": ["success", "partial", "failed"]},
     "task": {"type": "string"},
     "input": {
       "type": "object",
@@ -89,12 +83,12 @@
     },
     "sources": {
       "type": "array",
-      "description": "block、表格、图、页眉页脚与参考文献的锚点，用于逐条回查",
+      "description": "每个 block 与表格的锚点，用于逐条回查",
       "items": {
         "type": "object",
         "required": ["id", "page", "bbox"],
         "properties": {
-          "id": {"type": "string", "description": "block/table/figure/running-head/reference 的稳定来源 ID"},
+          "id": {"type": "string", "pattern": "^p\\d+-(b|t)\\d+$"},
           "page": {"type": "integer", "minimum": 1},
           "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
           "kind": {"type": "string"},
@@ -103,18 +97,6 @@
       }
     },
     "uncertainties": {"type": "array", "items": {"type": "string"}},
-    "uncertainty": {"type": "array", "items": {"type": "string"}},
-    "missing_information": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["field", "reason", "needed", "action"],
-        "properties": {
-          "field": {"type": "string"}, "reason": {"type": "string"},
-          "action": {"type": "string"}
-        }
-      }
-    },
     "artifacts": {"type": "object"},
     "contract_fields": {"type": "object"},
     "delivery": {"type": "object"},

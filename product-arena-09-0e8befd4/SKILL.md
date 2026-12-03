@@ -1,109 +1,188 @@
 ---
 name: nanopub-extractor
-description: 将真实科研 PDF 或结构化文本中的结论拆成单一、可独立判真假的科学断言，为每条断言绑定最小充分的直接或间接证据，程序回读 quote，保留完整论文 provenance 与独立 publication info，并导出稳定 ID 的规范化 JSON 和 RDF TriG。适用于 Nanopublication、断言拆分、证据核验、来源追溯；不用于无原文写作或凭常识补全。
+description: 将科研论文（PDF 或结构化文本）中的关键结论拆成可独立判断真假的原子科研断言，为每条断言绑定最小充分证据片段与可定位的原文位置，记录论文/作者/年份/版本来源，运行可复现质量检查，并导出规范化的 JSON/JSON-LD 风格 nanopublications.json 与可编辑 DOCX/Markdown 断言清单。适用条件：用户提供真实论文材料并要求知识结构化、Nanopublication 生成、断言拆分、证据绑定、来源追溯或机器可读导出时使用；不用于无源文件的凭记忆写作、单纯润色或参考文献格式转换。
 ---
 
-# Nanopublication：原子断言、证据与来源闭环
+# Nanopublication 断言抽取与证据绑定
 
-目标不是把摘要换字段，而是形成可逐条复核的 `assertion → evidence → source → publication info` 链路。Agent 负责科学语义判断；脚本负责契约镜像、quote 回源、可复现检查与序列化。结构合法不等于科学内容正确。
+本技能把论文结论转化为“断言—证据—来源”三者闭合、可机器读取的知识单元。核心目标四点：**拆得细**（复合句拆成若干各自可判真假的断言）、**对得上**（每条断言绑定真正支撑它的最小证据片段并可指出位置）、**追得回**（断言/证据/论文/作者/年份/版本链路完整）、**读得懂**（导出符合约定字段与序列化形态，下游程序直接解析）。
 
-## Runtime contract
+两遍工作流：第一遍用脚本建立交付骨架、缓存材料并解析 PDF 段落；第二遍由 Agent 拆分断言、绑定证据、写来源与质量检查，再 `--reuse` 合成最终产物。
 
-- 输入为 `/input/case.json`、`/input/task.md` 和真实材料；先读实际文件，禁止按文件名、领域标签或记忆补造论文内容。
-- 技能位于 `/skills/weekly-skill`；中间文件在 `/app/work`，实际交付在 `/app/output`。先保存诚实骨架，再增量完善。
-- `result.json` 必须含 `case_id`、`status`、`case_status`、`parse`、`sources`、`uncertainty`、`change_records`，并把每个原始 `output_contract` 键以相同值同时放在根和 `contract_fields`。
-- `parse.status` 仅为 `ok | partial | failed`；`status/case_status` 仅为 `complete | incomplete | blocked | failed`，两者不得混用。首遍骨架固定 `incomplete`。
-- 第二遍任何必填契约值为 `null`、空字符串或空容器时，写显式 `missing_information[]` 对象（`field/required/phase/reason/action`）并置 `blocked`；不得写占位伪值或假报完成。顶层异常写含契约键的诚实 `failed result.json`，退出码 1。
-- 总预算 900 秒、64 次模型请求、每次响应含推理至多 16384 tokens。优先原文核验与必填字段，可选 DOCX 不得挤占核心 JSON/TriG。
-- 提交资源最多 50 个 UTF-8 文本文件，单文件不超过 500KB、总计不超过 2MB；不含软链接、二进制、`.log`、`.pyc`、`__pycache__`、测试夹具、`results/` 或 `outputs/`。运行产物由平台另行保留。
+## 0. Harbor 运行契约（必须遵守）
 
-## Workflow
+- 评测器把本 Skill 安装到 `/skills/weekly-skill`，用官方 DeepSeek Harness 对 3 个固定案例各跑 3 次重复。
+- 运行期输入是 `/input/case.json` 与 `/input/task.md`；PDF 为原文，**没有预抽取答案层**。必须读取真实文件，不按文件名或领域标签补造内容。
+- 工作目录 `/app/work`；真实产物写 `/app/output`，其中 `result.json` 必须包含全部原始 `output_contract` 字段与 `case_id`。
+- `result.json` 必须包含诚实 `status`、`sources`、`uncertainty`、`change_records`。
+- 可编辑 Office 产物须配真实渲染的 PDF/PNG 预览；本地无渲染器时保留可编辑文件并如实标注预览未生成，不得伪造图片或成功状态。
+- Skill 资源 ≤50 个 UTF-8 文本文件、单文件 ≤500 KB、总量 ≤2 MB、无软链接；Skill 内不放 `.log`、二进制、缓存、测试夹具、`results/`、`outputs/`、`__pycache__`。
+- 不伪造正式案例答案、分数或日志。失败/部分完成要说明原因和可人工接管的位置。
 
-1. **建立契约与证据索引（第一遍）**
+## 1. 输入与边界
 
-   ```bash
-   python /skills/weekly-skill/scripts/main.py
-   ```
+先读 `/input/task.md`、`/input/case.json` 和材料。以 `case.json` 的 `case_id`、问题列表、材料路径与 `output_contract` 为契约。`SKILL_DIR` 表示已加载技能目录（平台为 `/skills/weekly-skill`），产物写 `/app/output`，中间文件写 `/app/work`。
 
-   读取 `/app/output/result.json`、`work/source_index.json` 和按需选取的 `work/sources.jsonl` 行。脚本在解析前先写全键检查点；`result.json.sources` 仅保留定位与 300 字符短引，完整原文只在工作区索引中。不要一次性读取体量较大的 `work/parse.json` 或 `document.md`；先按 source_id、页码和章节选取相关段，再回读必要原文。PDF 的 `pN-bM` 是解析块 ID，`page` 是原 PDF 的 1-based 物理页。扫描页、低覆盖率、OCR 和字体问题保留在 `parse` 与 `uncertainty`。
+适用边界：结论/方法/结果段的断言化、页级证据回链、来源元数据与机器可读导出。图内曲线与位图文字不推断科学含义；扫描页无文本层时明确标注未恢复。
 
-2. **逐段拆成原子断言**
+## 2. 标准执行流程
 
-   每条 `assertions[]` 只表达一个可独立判真假的命题。`A improves F1 and reduces latency` 必须拆成两条；多对象、多效应、多时间点同理。保留 `subject/predicate/object/direction`，另存 `condition`（样品、人群、剂量、数据集、设置、时间窗）、`qualifier`（数值、单位、CI、p 值）、`scope`、`negated`、`modality`。不得把相关性改写成因果，不得把假设写成观察事实。谓词优先映射 `assets/relation-vocab.json`，原始措辞留在 `text`。
+### 第一步：建立交付骨架并解析段落
 
-   使用稳定、局部唯一的 `a01, a02…`；重跑不得因列表排序改变同一断言的 agent ID。最终 URN 由脚本根据 case、agent ID、科学内容、证据和来源确定，内容改变时不会静默沿用旧纳米出版物 ID。
+```bash
+python /skills/weekly-skill/scripts/main.py
+```
 
-3. **绑定最小充分证据并区分证据类型**
+该命令完成输入发现、材料摄取、PDF 段落解析、契约字段初步映射与交付骨架。它先写含全部契约键的 partial `result.json`，解析结果写入 `/app/output/document.json`、`document.md`、`quality.json`，材料缓存写 `/app/work/parse.json`。局部失败保留可用文件并降低状态，不删已完成的正文。
 
-   每条断言至少一个 `evidence_bindings[]`：`id/assertion_id/source_id/quote/position/evidence_type/relation/minimality_rationale`。
+### 第二步：对照原文拆断言、绑证据、写来源
 
-   - `direct`：一段最短连续原文自身同时覆盖主体、关系、客体及命题中的条件/限定；不得为了“最小”删去改变真假或方向的文字。
-   - `inferred`：需要合并多个片段、计算差值或跨图表推理。绑定所有必要片段，在 `minimality_rationale` 写明推理步骤；不得冒称 direct。
-   - `relation` 用 `supports | contradicts | context`。矛盾证据不得删除；没有支撑的断言保留在检查记录中，不作为已证实知识导出。
+读取 `/app/output/document.md` 与 `/app/work/parse.json`，逐段执行下面的拆分与绑定规则，把完整结果写入 `/app/work/contract_values.json`；有问答时写 `/app/work/answers.json`。键名必须来自当前 `output_contract`。
 
-   `quote` 必须从声明的 `source_id` 逐字复制；脚本只在该来源内先精确、再空白规范化匹配，写 `verified`、`verification` 和字符范围。找不到不会偷偷换段或换论文。
+`answers.json` 形状：
 
-4. **补齐来源与出版信息**
+```json
+[{
+  "question": "当前案例原问题",
+  "answer": "完整、直接回答；保留条件、数字、单位和限制",
+  "evidence": [{"source_id": "p2-b4", "quote": "该块中可逐字定位的原文"}],
+  "uncertainty": "材料缺口或冲突；没有则为空字符串"
+}]
+```
 
-   `provenance` 固定保留 `title/authors/year/version/source_type/doi/url/identifier/input_path/source_sha256/license`。值只能来自原文、PDF 元数据或案例元数据；未报告字段为空字符串/空数组并写入 `uncertainty`，不得虚构 DOI、作者、年份、版本或许可证。每条纳米出版物的 JSON 与 TriG 都分设 `assertion`、`provenance`、`publication_info` 三个 named graph 对应结构，并记录来源标识、生成器和 quote 验证状态。
+`contract_values.json` 形状与字段字典见 `references/usage.md`；五个典型键是 `assertions`、`evidence_bindings`、`provenance`、`quality_checks`、`machine_readable_export`。`machine_readable_export` 可写 `{}`，脚本会从断言/证据/来源数据重算，避免导出与清单漂移。
 
-5. **写第二遍输入并合成**
+### 第三步：合成与导出
 
-   `/app/work/contract_values.json` 的键必须逐字等于当前 `output_contract`。典型值：
+```bash
+python /skills/weekly-skill/scripts/main.py --reuse
+```
 
-   ```json
-   {
-     "assertions": [{"id":"a01","subject":"SYNTHETIC-A","predicate":"decreases","object":"SYNTHETIC-B","condition":"synthetic condition","qualifier":"1 unit","text":"SYNTHETIC ONLY","negated":false,"modality":"observation"}],
-     "evidence_bindings": [{"id":"b01","assertion_id":"a01","source_id":"实际索引ID","quote":"实际原文片段","position":{"block_id":"实际索引ID"},"evidence_type":"direct","relation":"supports","minimality_rationale":"单句包含完整命题"}],
-     "provenance": {}, "quality_checks": [], "machine_readable_export": {}
-   }
-   ```
+主流程合并 Agent 值、运行可复现质量检查、组装最终 `result.json`，并生成：
 
-   有问答时另写 `/app/work/answers.json`，逐项包含 `question/answer/evidence/uncertainty`。随后运行：
+- `assertion_list.md` 与 `assertion_list.docx`：同一份断言清单的可读 Markdown 与可编辑 DOCX；
+- `nanopublications.json`：规范化 JSON/JSON-LD 风格导出，每条含稳定标识符与置信度依据；
+- `delivery_report.json`：契约与文件覆盖审计。
 
-   ```bash
-   python /skills/weekly-skill/scripts/main.py --reuse
-   ```
+### 第四步：交付前检查
 
-   生成 `result.json`、`nanopublications.json`、`nanopublications.trig`、`document.json/md`、质量与交付审计；可选生成 `assertion_list.md/docx`。`machine_readable_export` 由脚本重算，避免与清单漂移。
+```bash
+python /skills/weekly-skill/scripts/export_nanopub.py \
+  --result /app/output/result.json --out /app/output/nanopublications.json
+```
 
-6. **独立重导出与回读**
+检查 `delivery_report.json` 的 `status` 是否为 `complete`，逐项处理 failed/warn。`complete` 只表示公开契约与文件覆盖通过，不代表科学语义必然正确。
 
-   ```bash
-   python /skills/weekly-skill/scripts/export_nanopub.py \
-     --result /app/output/result.json \
-     --out /app/output/nanopublications.json \
-     --trig /app/output/nanopublications.trig
-   ```
+## 3. 断言拆分规则（拆得细）
 
-   用 JSON 解析器读取结果；TriG 含 `np:Nanopublication`、`np:hasAssertion`、`np:hasProvenance`、`np:hasPublicationInfo`。DOCX 的 PDF/PNG 预览须由运行时 office-renderer 实际生成；未生成则如实说明，不伪造预览。
+1. **单句单断言**：一个可独立判真假的命题对应一条断言；一段含 3 个命题就拆成 3 条。
+2. **保留条件与限定范围**：`condition` 记录人群/剂量/数据集/实验设置/时间窗口；`qualifier` 记录效应量、置信区间、p 值、单位等限定。条件与限定从命题主干分离，但不得丢失。
+3. **保留主体与关系方向**：`subject` 是命题关于的实体，`object` 是关联实体/值；`direction` 明确 `subject_to_object` 或 `object_to_subject`；被动句转换为主动方向或显式标注。
+4. **处理并列**：并列的多个宾语/多个结果拆成多条断言，每条只含一个可判定命题（如“A 提高准确率并降低延迟”拆成两条）。
+5. **处理因果与对比**：因果（导致/抑制/激活/改善）与对比（优于/低于/不同于）必须落在受控关系词表中，且证据需同时覆盖原因/条件与结果/对比对象；不能从相关性推断因果时，用 `associated_with`/`correlates_with` 并把因果词放入 `text` 中保留。
+6. **否定与模态**：`negated` 记录否定，`modality` 区分 `assertion`（作者陈述事实）、`hypothesis`、`suggestion`、`observation`、`prediction`。推测性结论不得写成确定性断言。
+7. **不编造**：原文没有的命题不写；无法拆分或无法判断的段落在 `quality_checks` 中说明。
 
-## Validation
+## 4. 最小充分证据绑定规则（对得上）
 
-1. **原子性**：逐条问“能否单独为真或假”；若仍有两个独立效应、宾语或时间点，继续拆分，同时保留条件和限定。
-2. **最小充分性**：direct quote 自身覆盖命题全部必要成分；inferred 显式列推理链与全部必要片段，不能只有关键词或数值残片。
-3. **回源性**：每个 binding 的 `verified=true`，`source_id`、非空 `position`、字符范围与索引一致；抽样人工对照原文，尤其检查主体与关系方向。
-4. **来源完整性**：title/authors/year/version/DOI/URL/identifier/hash/license 字段均存在；未报告与不确定值进入 `uncertainty`，置信度写 `confidence_basis` 而非无依据高分。
-5. **契约与状态**：根字段与 `contract_fields` 深相等；首遍 `incomplete`，第二遍必填缺失 `blocked`，部分解析或未解决错误 `incomplete`，只有无缺口、无错误且 quote 全通过才可 `complete`。
-6. **机器可读性**：实际解析 JSON，确认 `count == len(nanopublications)`、ID 唯一、证据类型正确；读回 TriG 三个图及 quote/provenance/publication info，重复运行同一内容时 ID 不变。`result.json.verification` 逐项列出实际检查、pass/fail 与统计，和 `delivery_report.json` 一致。
+1. **直接证据** `evidence_type: "direct"`：引文片段本身就陈述了该断言（含 subject、predicate，以及存在时含 condition/qualifier）。取“最小充分”片段——足够判定真假的最短连续原文，而不是整段摘要。
+2. **间接推论** `evidence_type: "inferred"`：断言需要额外一步推理（如合并两句、跨图表读数、把表格数值转成结论）。推理步骤写进 `minimality_rationale`，不得伪装成直接证据。
+3. **位置可指**：每条 binding 带 `source_id`（`pN-bM` 或 `<file>#pN`）与 `position`（`page`/`block_id`/`bbox`/`char_start`/`char_end`）；page 是 1-based 物理页，不是数组下标。
+4. **逐字核对**：quote 必须能在 `document.md` 对应块中逐字定位；无法定位的 quote 保留并标 `verified:false`（在 `minimality_rationale` 或 `quality_checks` 中说明），不得把未核实内容写成事实。
+5. **冲突标注**：binding 的 `relation` 用 `supports`/`contradicts`/`context`；发现断言与证据冲突时，不删除断言，改标 `contradicts` 并进 `quality_checks`。
 
-## Failure modes
+## 5. 受控关系词表
 
-| 症状 | 动作 |
+谓词优先映射到 `assets/relation-vocab.json`：因果（causes/increases/decreases/improves/prevents/inhibits/activates/regulates/produces）、关联（correlates_with/associated_with/predicts）、分类（is_a）、属性（has_property）、部分-整体（has_part/is_part_of/contains）、对比（outperforms/differs_from/equals）、方法（measures/evaluates/applies_to）、认识（reports/observes/demonstrates/suggests）。原始措辞保留在 `text`；不在词表中的谓词触发 `relation_type_error` 质量检查并建议最近映射。
+
+## 6. 字段字典（读得懂）
+
+`assertions[]`：`id`、`subject`、`predicate`、`object`、`direction`、`negated`、`modality`、`condition`、`qualifier`、`scope`、`text`、`source_ids`、`confidence`、`confidence_basis`、`identifier`。
+`evidence_bindings[]`：`id`、`assertion_id`、`source_id`、`quote`、`position`、`evidence_type`、`relation`、`minimality_rationale`。
+`provenance`：`title`、`authors`、`year`、`version`、`source_type`、`doi`、`url`、`identifier`、`input_path`。
+`quality_checks[]`：`id`、`assertion_id`、`check_type`、`severity`、`verdict`、`basis`、`detail`、`suggestion`。
+`machine_readable_export`：`@context`、`schema`、`case_id`、`generated_at`、`count`、`nanopublications[]`（每条含 `@id`、`identifier`、`assertion`、`evidence`、`provenance`、`confidence`）。
+
+完整定义与必填项见 `assets/assertion-schema.json`、`assets/result.schema.json`、`references/usage.md`。
+
+## 7. 质量检查规则（可复现判定）
+
+`scripts/main.py:auto_quality_checks` 在第二遍自动运行，Agent 的手工检查追加在其后，不覆盖：
+
+| check_type | 可复现判定 |
 |---|---|
-| 无 case、材料缺失、JSON 损坏、加密 PDF 或全部解析失败 | 写 `status=failed`、`parse.status=failed`、具体 error 与缺失对象，退出 1；不猜正文。 |
-| 扫描页无文本、OCR 不可用、字符覆盖率低 | 保留可用页，`parse.status=partial`，受影响页和人工接管位置写入 `uncertainty`；完成度不得高于 incomplete。 |
-| quote 未命中声明来源 | 标 `verified=false` 与 `quote_not_verified`，回原块复制连续片段；不得换源冒充命中。 |
-| 断言过宽、关系不在词表、主体不在引文 | 按 `quality_checks[].basis/suggestion` 修正；因果缺条件时补条件或降级为关联，而非删警告。 |
-| 断言无证据或与证据冲突 | 标 `insufficient_evidence` 或 `contradicts`，保留冲突并降低状态；不得输出确定结论。 |
-| 第二遍仍有必填键为 null/空 | 写 `missing_information` 对象并 `blocked`；根和 `contract_fields` 都保留该键。 |
-| DOCX 或预览不可用 | 保留已验证 JSON/TriG/Markdown，记录真实异常；不得声称预览已生成。 |
-| 接近 900 秒或 64 请求预算 | 停止可选渲染和扩写，运行 `--reuse` 保存现有诚实结果；说明未覆盖范围。 |
+| `overbroad` | 谓词在强因果/对比词集内，且 `condition` 与 `qualifier` 同时为空 → 未限定全称断言过宽 |
+| `insufficient_evidence` | 无任何 binding 引用该断言；或仅有 indirect binding 且 quote < 15 字符 |
+| `subject_confusion` | 归一化 subject 不出现在支撑引文中；或 subject == object（三元组无方向） |
+| `missing_source` | 任一 binding 缺 `source_id`/`evidence_id` 或缺 `position` |
+| `relation_type_error` | 谓词不在 `assets/relation-vocab.json` |
 
-## Minimal SYNTHETIC call
+每条检查带 `basis`（触发规则）、`verdict`（pass/fail）、`suggestion`（修改建议）。
 
-以下仅演示接口，不是正式案例或科学事实：输入 `case.json`、一篇含句子 “SYNTHETIC-A decreased SYNTHETIC-B by 1 unit under synthetic condition.” 的 UTF-8 文本；先运行第一遍，取得该句的 `source_id`，按上述结构写一个 decreases 断言与 direct binding，再运行 `--reuse`。期望脚本实际回读 quote 并同时产出 JSON/TriG；若改掉 quote 中任一词，应出现 `verified=false`，不得仍为 complete。
+## 8. 导出 schema（JSON 稳定字段）
 
-## Limits
+`nanopublications.json` 顶层：`@context`、`schema: "nanopub-extractor/1.0"`、`case_id`、`generated_at`、`count`、`nanopublications`、`quality_checks`。每条 nanopublication：`@id`（`urn:nanopub:<case_id>:<assertion_id>:<sha1-16>`，稳定可去重）、`identifier`、`assertion`、`evidence`、`provenance`、`confidence`（`level` + `basis`）。字段序列化一律 UTF-8、2 空格缩进，下游可直接 JSON 解析。
 
-PDF 多栏阅读顺序、复杂表格、旋转页和图像内数值可能需要视觉人工复核；OCR 与标题/作者启发式不等于元数据权威核验。自动检查能发现缺链、未命中和部分过宽断言，不能证明科学命题为真。正式对照、分数和平台 native trace 由评测器产生，本技能不预置答案或伪造增益。
+## 9. 异常处理
+
+| 情况 | 处置 |
+|---|---|
+| 无材料 / 加密 / 损坏 PDF | 写 failed 结果与具体原因，不猜正文 |
+| 扫描件无文本层且无 OCR 引擎 | 受影响页标未恢复，其余页继续交付；`uncertainty` 写明 |
+| 证据跨图表 / 数值只在位图内 | 保留题注、页码与 bbox，标 `evidence_type: "inferred"` 并说明需视觉复核 |
+| 断言找不到支撑片段 | 不删除断言；`evidence_bindings` 留空并触发 `insufficient_evidence`，或标 `inferred` 且给出推理步骤 |
+| 断言与证据冲突 | binding 标 `contradicts`，`quality_checks` 记录冲突内容与位置 |
+| 契约字段缺失 / 无自动映射 | Agent 从原文填写；未填则 partial 并在 delivery report 列 missing，不省略该键 |
+| 渲染器缺失或超时 | DOCX 仍交付，预览状态如实标 failed，不伪造图片 |
+| 超时或预算不足 | 使用已有 partial/complete 文件说明覆盖范围，不重新开始空结果 |
+
+## 10. 最小调用示例（仅说明接口，不是正式案例结果）
+
+输入目录含 `case.json`、真实论文 PDF、`task.md`：
+
+```bash
+python /skills/weekly-skill/scripts/main.py
+# Agent 读 document.md + parse.json，写 work/answers.json + work/contract_values.json
+python /skills/weekly-skill/scripts/main.py --reuse
+python /skills/weekly-skill/scripts/export_nanopub.py \
+  --result /app/output/result.json --out /app/output/nanopublications.json
+```
+
+示意断言（**仅示例**，数值与 ID 不是正式案例结果）：
+
+```json
+{
+  "assertions": [
+    {"id": "a01", "subject": "示例药物", "predicate": "reduces", "object": "收缩压",
+     "condition": "在高血压患者中", "qualifier": "平均降低 8.2 mmHg（95% CI 6.1-10.3）",
+     "direction": "subject_to_object", "text": "在高血压患者中，示例药物使收缩压平均降低 8.2 mmHg。"},
+    {"id": "a02", "subject": "示例模型", "predicate": "outperforms", "object": "基线模型",
+     "condition": "在示例数据集上", "qualifier": "F1 提高 3.1 个百分点",
+     "direction": "subject_to_object", "text": "在示例数据集上，示例模型的 F1 比基线模型高 3.1 个百分点。"},
+    {"id": "a03", "subject": "示例指标 A", "predicate": "associated_with", "object": "示例结局 B",
+     "condition": "", "qualifier": "相关系数 r=0.42", "direction": "subject_to_object",
+     "text": "示例指标 A 与示例结局 B 相关（r=0.42），作者未声称因果。"}
+  ],
+  "evidence_bindings": [
+    {"id": "b01", "assertion_id": "a01", "source_id": "p2-b1",
+     "quote": "示例药物使收缩压平均降低 8.2 mmHg（95% CI 6.1-10.3）。",
+     "position": {"page": 2, "block_id": "p2-b1"}, "evidence_type": "direct", "relation": "supports"},
+    {"id": "b02", "assertion_id": "a02", "source_id": "p4-t1",
+     "quote": "示例模型 F1=0.912，基线 F1=0.881。",
+     "position": {"page": 4, "block_id": "p4-t1"}, "evidence_type": "inferred",
+     "relation": "supports", "minimality_rationale": "由表格两行数值相减得到 3.1 个百分点"}
+  ]
+}
+```
+
+示意 `result.json` 形状（**仅示例**）：
+
+```json
+{"case_id": "demo", "status": "partial", "main_result": {"assertions": [], "evidence_bindings": [], "provenance": {}, "quality_checks": [], "machine_readable_export": {}}, "sources": [], "uncertainty": [], "delivery": {"status": "partial", "summary": {"contract_missing": ["assertions"]}}}
+```
+
+## 11. 方法与已知限制
+
+采用 layout-aware PDF 段落解析（栏缝检测、带状 XY-cut 阅读顺序、页眉页脚剔除、表格坐标聚类）、两遍契约内核、程序化质量检查、稳定 URN 标识与 JSON-LD 风格导出；设计说明见 `references/usage.md`。
+
+三栏以上、旋转页、纯图片表格与复杂矢量图仍可能退化；启发式标题/作者识别不等同人工元数据校对。结构合法与公开检查通过不证明所有科学语义正确。OCR 与 DOCX→PDF 渲染不在本机验证范围内，运行时如实标注。

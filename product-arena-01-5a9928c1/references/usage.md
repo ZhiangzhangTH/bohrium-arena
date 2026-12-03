@@ -1,81 +1,143 @@
-# literature-translator 使用与维护
+# literature-translator 使用说明
 
-## 两遍调用
+## 1. 用途与适用条件
 
-Python ≥3.10；安装 `requirements.txt`。平台路径为 `/skills/weekly-skill`、`/input`、`/app/work`、`/app/output`：
+把一篇真实科研论文（PDF 为主，也支持结构化文本）翻译为可复核的段落级双语对照结果：
+每段译文指回原文段落号、页码和来源块，并说明译法依据；术语全篇锁定同一译名；数字、
+单位、公式、文献编号、否定与限定关系按保护规则保留。适用于需要“逐段核对、术语一致、
+可追溯”的文献翻译任务；不适合仅要大意/改写、文学翻译或没有源文件的凭记忆翻译。
+
+## 2. 安装与依赖
+
+Python ≥3.10。核心依赖：PyMuPDF（PDF 解析）、python-docx（DOCX 生成）。
+
+```bash
+python -m pip install -r "$SKILL_DIR/requirements.txt"
+```
+
+脚本不需要网络；扫描件 OCR（RapidOCR/tesseract）是可选的降级路径，正式评测默认
+`--ocr never`，因此文字层缺失的页面会被标为未恢复而不是被猜测。
+
+## 3. 调用步骤（两遍工作流）
+
+`SKILL_DIR` 在平台上是 `/skills/weekly-skill`；输入在 `/input`，产物写入 `/app/output`，
+中间文件写入 `/app/work`。
+
+第一遍（解析 + 建骨架，写 partial result.json）：
 
 ```bash
 python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work
-# Agent 读 work/translation_plan.json 与 work/terms.json，填术语锁、全部译文和答案后：
+```
+
+该命令会：发现 `case.json`/`task.md` 与材料；用 layout-aware pdfdoc 解析 PDF，重建双栏/跨页
+阅读顺序并保留页码/bbox；生成 `work/parse.json`（材料缓存）、`work/translation_plan.json`
+（稳定段号 P1..Pn 的段落计划）、`work/terms.json`（术语骨架）；写一份含全部 `output_contract`
+键的 partial `result.json`。
+
+第二遍（Agent 填值后合成）：
+
+1. 阅读 `/app/output/delivery_report.json`、`/app/work/translation_plan.json` 与
+   `/app/work/terms.json`（长文分段读，勿只读开头）。
+2. 把术语骨架填成最终术语表（同一术语全篇一个译名），并写
+   `/app/work/contract_values.json`；同时写 `/app/work/answers.json` 回答 `case.json` 中的问题。
+3. 合成：
+
+```bash
 python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
 ```
 
-第一遍在 PDF 解析前先写全契约键的 `incomplete result.json` 检查点，随后建立段号和术语索引；首遍不生成可选 Office 文件。第二遍使用 `--reuse`，此时才生成双语与术语 DOCX/CSV。只有缓存中的 `case_id` 与实际材料 SHA-256 清单完全一致才复用，否则重新解析。`--ocr auto|force|never` 控制扫描页策略，默认 `never`，无文字层不会猜写。默认安装仅需 `requirements.txt`；确需 OCR 时另装 `requirements-ocr.txt`。
+## 4. `contract_values.json` 的最小形状
 
-## 输入与文件
-
-输入为 `case.json`、`task.md` 和 PDF/JSON/Markdown/TXT 等实际材料。输出包括：
-
-- `result.json`：全部 `output_contract` 字段的根镜像与 `contract_fields`，以及 `case_id/status/case_status/parse/sources/uncertainty/change_records/missing_information`。
-- `bilingual_translation.docx`：按原章节分表的段号、原文、译文、译法依据。
-- `terminology_table.docx`、`.csv`：可编辑术语表；CSV 是 UTF-8 BOM 的真实逗号分隔文件。
-- `terminology_lock.json`：源变体、批准译名表层、真实出现段号和锁哈希。
-- `document.json`、`quality.json`、`delivery_report.json`：解析缓存副本、保真检查与交付审计；`result.json.verification` 同步列出实际执行的检查、状态和统计。
-
-## `work/contract_values.json`
-
-键名来自当前案例 `output_contract`。典型值：
+键名必须来自 `case.json` 的 `output_contract`。四类典型翻译字段如下（其余键按实际契约保留）：
 
 ```json
 {
-  "terminology_table": [{
-    "term_id": "T1", "term": "attention mechanism", "abbreviation": "AM",
-    "full_form": "attention mechanism", "translation": "注意力机制",
-    "source_variants": ["attention mechanism", "AM"],
-    "target_surface_forms": ["注意力机制", "AM"],
-    "locked": true, "keep_original": false, "domain": "深度学习",
-    "translation_basis": "首见中文加缩写，后文可用批准表层", "note": ""
-  }],
+  "terminology_table": [
+    {"term_id": "T1", "term": "Transformer", "abbreviation": "Transformer",
+     "full_form": "", "translation": "Transformer（保留原文缩写）",
+     "domain": "深度学习", "occurrence_paragraph_ids": ["P1", "P3"],
+     "translation_basis": "术语表锁定：全篇统一；首见保留英文缩写", "note": ""}
+  ],
   "bilingual_paragraphs": {
-    "P1": {"translation": "完整译文", "translation_basis": "直译；T1；数字原样", "uncertain": false},
-    "P2": {"translation": "", "keep_original": true, "translation_basis": "公式保留原样", "uncertain": false}
+    "P1": {"translation": "……逐段译文……", "translation_basis": "直译；术语见 T1；数字/单位保留", "uncertain": false}
   },
-  "translation_notes": [{"note": "保留 however 的让步方向", "paragraph_ids": ["P3"]}],
-  "untranslated_or_uncertain": []
+  "translation_notes": [
+    {"note": "第 3 段让步关系按原文 however 译作“然而”，未改变逻辑方向", "paragraph_ids": ["P3"]}
+  ],
+  "untranslated_or_uncertain": [
+    {"paragraph_id": "P12", "type": "equation", "page": 3,
+     "source_span": "x_i = y^2 + z  (1)", "reason": "公式仅保留原文不逐字翻译",
+     "suggestion": "保留 LaTeX/原符号，人工核对上下标"}
+  ]
 }
 ```
 
-以上是 **SYNTHETIC 接口示例**，不能复制成正式答案。`source_variants` 缺省时由 `term/abbreviation/full_form` 合并；`target_surface_forms` 缺省时仅允许 `translation`。所有条目必须 `locked:true`。脚本不自动翻译，也不会通过随意替换制造“一致”；漏用批准表层会产生 `locked_term_not_used` 并阻止完成。
+`bilingual_paragraphs` 也可以直接写成完整列表；写成 `{段号: {translation, ...}}` 的映射
+更省 token，主脚本会按 `translation_plan.json` 回填原文、页码与结构字段。未提供译文或
+`translation` 为空的段会被自动列入 `untranslated_or_uncertain`，并把 `status` 降为 `partial`。
 
-公式或参考文献确需保留原文时可设 `keep_original:true`；公式的 `translation` 留空会由源式回填，其他类型仍须实际译文。每段可用 `uncertain:true` 和 `untranslated_or_uncertain` 记录原因，但存在不确定段时整案最多为 `incomplete`。
+## 5. 输入与输出
 
-## 段号与跨页规则
+输入：`/input/case.json`（含 `case_id`、`questions`、材料路径、`output_contract`）、
+`/input/task.md`、材料文件（PDF 或 `.json/.md/.txt`）。
 
-`P1..Pn` 是本次材料清单下的全文稳定序号，`source_key` 来自材料名与源块 ID。跨页正文/摘要只有相邻页、前块 `continues_next_page`、后块 `continued_from_previous_page`、前块无句末标点且后块小写开头/前块连字符结尾时才合并。`continuation_links` 保存页码、源 ID 和连接方式；公式、标题、表格和参考文献不借该规则合并。
+输出（`/app/output/`）：
 
-## `work/answers.json`
+| 文件 | 内容 |
+|---|---|
+| `result.json` | `case_id`、`status`、`sources`、`uncertainty`、`change_records`，以及全部原始 `output_contract` 字段（顶层 + `contract_fields` 双份保留） |
+| `bilingual_translation.docx` | 每段：段号｜原文｜译文｜译法依据（按章节分表）+ 术语表 |
+| `terminology_table.docx` / `terminology_table.csv` | 可编辑术语表 |
+| `delivery_report.json` | 契约缺口、段落覆盖率、产物存在性审计 |
+| `document.json` / `quality.json` | 材料缓存与覆盖统计（供复核） |
 
-```json
-[{"question":"原问题","answer":"带条件、数字和单位的完整答案","evidence":[{"source_id":"p2-b4","quote":"该源块内逐字原文"}],"uncertainty":""}]
+## 6. 术语表驱动规则（必须执行，而不是写进提示）
+
+- 术语骨架由 `term_table.py` 从原文抽取，Agent 逐条确认并填 `translation`；不得照搬骨架就当术语表。
+- 同一 `term`/`abbreviation` 在标题、摘要、正文、图注、结论中必须使用同一译名。
+- 首见处建议“译文（英文缩写）”，后续只用译名或缩写；规则要在该条 `translation_basis` 写清。
+- 数字、单位、公式、文献编号、图表编号不属于术语表翻译对象，必须原样保留。
+
+## 7. 段落对齐约定
+
+- `translation_plan.json` 的 `paragraph_id` 是全文稳定段号（P1..Pn），与原文一一对应；
+  跨页/跨栏续段会合并为一个段号并在 `continuation` 标注，避免一句被拆成两段或重复翻译。
+- 类型覆盖：title/authors/affiliation/abstract/heading/body/caption/equation/table/reference/footnote。
+- 表格以“题注 + markdown”为一个段号；公式保留编号；参考文献逐条一个段号并保留引用标记与 DOI。
+- 译文段数必须等于计划段数；漏段、错位、重复都会在 `plan.missing_paragraphs` 与交付审计中暴露。
+
+## 8. 关系准确保护规则
+
+- 指代：明确代词指代对象，必要时在译文用“该/其/上述”并核对单复数。
+- 否定与限定：`not/no/without/unlike/except/only/at most/at least` 逐处核对；不得漏译或反转。
+- 因果与让步：`because/since/therefore/thus/however/although/whereas` 保持逻辑方向。
+- 数字与单位：原样保留数值、千分位、小数、百分号与单位（mm、s、mg/mL、°C 等）；不换算不四舍五入。
+- 公式：只保留原符号/编号，不逐字“翻译”数学；上下标用 `markup` 保留；译不准标 uncertain。
+- 引用：`[12]`、`(Doe et al., 2024)`、`Eq. (1)`、`Figure 2`、`Table 1` 一律原样保留并回填编号。
+
+## 9. 译文自检清单（合成前逐项勾验）
+
+1. 术语：每个术语是否只在术语表出现一种译名；标题/摘要/结论是否一致。
+2. 段落：段号是否与计划一一对应；跨页/跨栏是否合并正确、无漏段无重复。
+3. 关系：否定/限定/因果/让步是否保留；指代是否明确。
+4. 数字：数值、单位、公式编号、文献编号是否逐字一致。
+5. 可核验：每段 `translation_basis` 是否写清依据；不确定处是否列入 `untranslated_or_uncertain`。
+6. 完整：`questions` 是否全部回答且 `evidence` 能逐字回源。
+
+## 10. 限制、失败处理与自查
+
+- 无 PDF/损坏/加密：`result.json` 标 `failed` 并写明原因，不猜正文。
+- 扫描件无文字层且无 OCR：受影响页进入 `uncertainty`，其余页继续交付（`status=partial`）。
+- 公式/表格为图片、参考文献无法解析：保留题注与位置，标 `uncertain`，不伪造结构。
+- 语言混杂：保留原文语言标记，逐段说明，不强行统一。
+- 本地无 LibreOffice 时，DOCX→PDF 预览由平台 office-renderer 渲染；本 Skill 只交付 DOCX/CSV，
+  不本地伪造 PDF/PNG 预览。若渲染器缺失，如实标注未渲染而不是改状态。
+- 超时/预算不足：用已有 partial 文件说明覆盖范围，不重开空结果。
+
+自查命令（合成后）：
+
+```bash
+python -c "import json;r=json.load(open('/app/output/result.json',encoding='utf-8'));print(r['status'],len(r['sources']),r['plan'])"
 ```
 
-问题数必须覆盖案例。quote 未定位会标 `verified:false`；第二遍为 `blocked`，不得删除证据字段伪装完成。
-
-## 状态与缺失
-
-- `parse.status=ok/partial/failed`：仅表示解析。
-- `case_status=complete/incomplete/blocked/failed`，根 `status` 与其相同。
-- 第一遍骨架始终 `incomplete`，待填项 `blocking:false`。
-- 第二遍必填字段、译文、锁术语、证据或必需文件缺失/无效：`blocked`，对应项 `blocking:true`。
-- 无 case/材料为 `blocked`；无可用解析内容或未处理顶层异常为 `failed`。异常处理器按实际 `--output` 写 `result.json` 并非零退出。
-- 缺失值保留为类型相符的 `null/[]/{}`，原因、动作和是否阻塞写在 `missing_information.items[]`，不写占位字符串。
-
-## 可机器复核的内容
-
-`translation_quality` 与每段 `fidelity_checks` 比较数字/单位、引用、图表/公式引用、保护公式；检查否定、限定、确定性/模态、因果/让步线索。术语锁按源出现点检查译名。词典式线索检查可能漏掉意译或产生需人工判断的告警，因此通过不等于科学语义自动正确，失败必须回源修正或明确标不确定。
-
-## 依赖、维护与限制
-
-核心依赖 PyMuPDF、python-docx；OCR 依赖可选。无网络需求。平台负责 DOCX 预览，本地不伪造 PDF/PNG。三栏以上、旋转页、文字绕排、复杂矢量公式、纯图片表格和弱 OCR 仍需人工复核。
-
-资源包最多 50 个 UTF-8 文本文件，单文件不超过 500KB，总量不超过 2MB；不得包含软链接、二进制、`.log/.pyc/__pycache__`、测试夹具或 `results/outputs`。SYNTHETIC 测试及真实运行记录只放外部 `bohrium/arena-tests/product-arena-01-5a9928c1`。
+`delivery_report.json` 的 `complete` 只表示公开契约与文件覆盖检查通过，不代表译文科学内容必然正确。

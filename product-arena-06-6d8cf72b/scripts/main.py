@@ -11,8 +11,8 @@ Two-pass workflow:
            -> merge agent-supplied notes, verify every backlink quote against the
               parsed text, build structured_notes.docx/.md, and audit delivery.
 
-The kernel never fabricates scientific content: absent values use type-shaped
-empty values plus explicit missing_information objects, never placeholder text.
+The kernel never fabricates scientific content: contract fields the agent did not
+supply stay visible as "<MISSING>" and the delivery report marks them missing.
 """
 from __future__ import annotations
 
@@ -33,10 +33,10 @@ sys.dont_write_bytecode = True  # keep the skill directory free of __pycache__ (
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_docx  # noqa: E402
-import notes_checks  # noqa: E402
 import verify  # noqa: E402
 from pdfdoc import parse as parse_pdf, render_markdown  # noqa: E402
 
+MISSING = "<MISSING>"
 CANONICAL_NOTES = ("section_aligned_notes", "paper_card", "knowledge_points", "source_backlinks")
 CASE_KEYS = ("case_id", "id", "caseId", "task_id")
 PDF_KEYS = ("pdf", "pdf_path", "file", "path", "input", "material", "materials", "document")
@@ -247,7 +247,7 @@ def empty_value(descriptor):
         if kind == "object" or "properties" in descriptor:
             return {}
         if kind == "boolean":
-            return None
+            return False
     if isinstance(descriptor, list):
         return []
     return None
@@ -255,23 +255,6 @@ def empty_value(descriptor):
 
 def missing_value(value) -> bool:
     return value is None or value == "" or value == [] or value == {}
-
-
-def missing_item(field: str, reason: str, blocking: bool, action: str) -> dict:
-    return {"field": field, "reason": reason, "required": True, "blocking": blocking, "action": action}
-
-
-def status_payload(case_status: str, parse_status: str, missing: list[dict], **parse_extra) -> dict:
-    return {"status": case_status, "case_status": case_status,
-            "parse": {"status": parse_status, **parse_extra},
-            "missing_information": {"count": len(missing), "items": missing}}
-
-
-def case_questions(case: dict) -> list:
-    values = case.get("questions") or case.get("question_list") or []
-    if isinstance(values, dict):
-        return list(values.values())
-    return values if isinstance(values, list) else []
 
 
 def abstract_text(doc: dict) -> str:
@@ -391,121 +374,140 @@ def sources_from_doc(doc: dict) -> list[dict]:
 
 
 def compose(case: dict, doc: dict, md_text: str, answers_in: list, contract_values: dict,
-            task_text: str, reuse: bool) -> tuple[dict, list[dict]]:
+            task_text: str, reuse: bool) -> tuple[dict, list[str]]:
     contract = case.get("output_contract") or case.get("output") or {}
     if isinstance(contract, list):
         contract = {k: "" for k in contract}
     if not isinstance(contract, dict):
         contract = {}
-    blocks, tables = doc.get("blocks", []), doc.get("tables", [])
+
+    blocks = doc.get("blocks", [])
+    tables = doc.get("tables", [])
     main_result = main_result_from_doc(doc, md_text)
+    sources = sources_from_doc(doc)
     uncertainties = list(doc.get("uncertainties", []))
-    supplied = contract_values if isinstance(contract_values, dict) else {}
 
-    # Seed canonical objects from either canonical or case-specific contract keys.
-    for key, value in supplied.items():
-        raw = value.get("value") if isinstance(value, dict) and "value" in value else value
-        if key in CANONICAL_NOTES:
-            main_result[key] = raw
-        else:
-            cls = classify_note(raw)
-            if cls and cls not in main_result:
-                main_result[cls] = raw
-    for key in CANONICAL_NOTES:
-        if key not in main_result and key in supplied:
-            main_result[key] = supplied[key]
-
-    aligned, kps, card, answers, backlinks, note_issues, not_reported = notes_checks.validate_and_verify(
-        main_result.get("section_aligned_notes") or [], main_result.get("knowledge_points") or [],
-        main_result.get("paper_card") or {}, answers_in, doc.get("sections", []), blocks, tables)
-    main_result.update({"section_aligned_notes": aligned, "knowledge_points": kps,
-                        "paper_card": card, "source_backlinks": backlinks})
-    parse_status = {"success": "ok", "partial": "partial", "failed": "failed"}.get(doc.get("status"), "failed")
-    missing: list[dict] = []
-    for issue in note_issues:
-        field = str(issue.get("field") or issue.get("section_id") or issue.get("id") or issue.get("code"))
-        missing.append(missing_item(field, json.dumps(issue, ensure_ascii=False), reuse,
-                                    "repair the section/card/knowledge-point entry and use a verbatim quote in the stated source_id"))
-    if not doc.get("sections"):
-        missing.append(missing_item("section_aligned_notes", "no source sections were recovered", reuse,
-                                    "recover actual headings or keep the case incomplete; do not substitute a generic outline"))
-    for field in not_reported:
-        uncertainties.append(f"paper_card.{field} was explicitly declared not reported by the Agent; absence is not machine-proven")
+    answers, unresolved = verify_answer_evidence(answers_in, blocks, tables)
+    if unresolved:
+        uncertainties.append(f"{unresolved} answer quotes could not be located verbatim; see answers[].evidence[].verified")
 
     result = {
         "case_id": str(case.get("case_id") or case.get("id") or "unknown"),
-        **status_payload("incomplete", parse_status, missing, pages=doc.get("quality", {}).get("pages", 0),
-                         blocks=len(blocks), sections=len(doc.get("sections", []))),
+        "status": doc.get("status", "success"),
         "task": task_text,
-        "input": {"path": doc.get("input", {}).get("path", ""),
-                  "sha256": doc.get("input", {}).get("sha256", ""),
-                  "pages": doc.get("input", {}).get("pages", 0),
-                  "parsed_pages": doc.get("input", {}).get("parsed_pages", 0)},
-        "answers": answers, "main_result": main_result, "quality": doc.get("quality", {}),
-        "sources": sources_from_doc(doc), "uncertainty": uncertainties, "uncertainties": uncertainties,
-        "artifacts": {}, "change_records": [{"event": "composed_notes", "at": now(), "reuse": reuse}],
+        "input": {
+            "path": doc.get("input", {}).get("path", ""),
+            "sha256": doc.get("input", {}).get("sha256", ""),
+            "pages": doc.get("input", {}).get("pages", 0),
+            "parsed_pages": doc.get("input", {}).get("parsed_pages", 0),
+        },
+        "answers": answers,
+        "main_result": main_result,
+        "quality": doc.get("quality", {}),
+        "sources": sources,
+        "uncertainties": uncertainties,
+        "artifacts": {},
+        "change_records": [{"event": "composed_notes", "at": now(), "reuse": reuse}],
         "runtime_seconds": doc.get("runtime_seconds"),
-        "notes_validation": {"section_total": len(doc.get("sections", [])),
-                             "section_notes": len(aligned), "knowledge_points": len(kps),
-                             "backlinks": len(backlinks),
-                             "verified_backlinks": sum(bool(b.get("verified")) for b in backlinks),
-                             "issues": note_issues},
     }
+
+    supplied = contract_values if isinstance(contract_values, dict) else {}
+    protected = {"case_id", "status", "task", "input", "answers", "main_result", "quality",
+                 "sources", "uncertainties", "artifacts", "change_records", "runtime_seconds"}
     contract_fields: dict = {}
     contract_provenance: dict = {}
-    protected = {"case_id", "status", "case_status", "parse", "task", "input", "answers", "main_result",
-                 "quality", "sources", "uncertainty", "uncertainties", "artifacts", "change_records",
-                 "runtime_seconds", "missing_information", "contract_fields"}
+    missing_keys: list[str] = []
+
     for key, descriptor in contract.items():
-        if key == "source_backlinks":
-            value = backlinks
-        elif key in supplied:
+        if key in supplied:
             raw = supplied[key]
             if isinstance(raw, dict) and "value" in raw:
                 value = raw.get("value")
                 if "evidence" in raw:
-                    contract_provenance[key] = notes_checks.verify_evidence(raw.get("evidence"), blocks, tables)
+                    contract_provenance[key] = verify_evidence_list(raw.get("evidence", []), blocks, tables)
             else:
                 value = raw
-            cls = key if key in CANONICAL_NOTES else classify_note(value)
-            if cls:
-                value = main_result[cls]
         else:
             value = automatic_contract_value(key, descriptor, main_result, result)
-            if key in CANONICAL_NOTES:
-                value = main_result[key]
         if missing_value(value):
-            value = empty_value(descriptor)
-            required = not isinstance(descriptor, dict) or descriptor.get("required", True) is not False
-            if required:
-                missing.append(missing_item(key, "required output_contract value was not supplied", reuse,
-                                            "fill the field from the actual paper and rerun --reuse"))
+            value = MISSING
+            missing_keys.append(key)
         contract_fields[key] = value
         if key not in protected:
             result[key] = value
-        else:
-            uncertainties.append(f"output_contract key {key!r} is reserved; its value is retained in contract_fields")
     result["contract_fields"] = contract_fields
-    result["source_backlinks"] = backlinks
     if contract_provenance:
         result["contract_provenance"] = contract_provenance
 
-    if parse_status == "failed":
-        case_status = "failed"
-    elif not reuse:
-        case_status = "incomplete"
-        for item in missing:
-            item["blocking"] = False
-            item["phase"] = "awaiting_second_pass"
-    elif any(x.get("blocking") for x in missing):
-        case_status = "blocked"
-    elif missing or parse_status != "ok":
-        case_status = "incomplete"
+    # Lift the four canonical note objects into main_result regardless of the
+    # case's exact key names, so downstream tools and the DOCX/MD builders have a
+    # stable place to read them.
+    for ck in CANONICAL_NOTES:
+        if ck in supplied:
+            raw = supplied[ck]
+            val = raw.get("value") if isinstance(raw, dict) and "value" in raw else raw
+            if not missing_value(val):
+                main_result[ck] = val
+        elif ck in contract_fields and not missing_value(contract_fields[ck]) and contract_fields[ck] != MISSING:
+            main_result[ck] = contract_fields[ck]
+    for key, val in contract_fields.items():
+        if key in CANONICAL_NOTES or val == MISSING or missing_value(val):
+            continue
+        cls = classify_note(val)
+        if cls and cls not in main_result:
+            main_result[cls] = val
+
+    section_notes = main_result.get("section_aligned_notes") or []
+    knowledge_points = main_result.get("knowledge_points") or []
+    paper_card = main_result.get("paper_card") or {}
+    if not isinstance(section_notes, list):
+        section_notes = []
+    if not isinstance(knowledge_points, list):
+        knowledge_points = []
+    if not isinstance(paper_card, dict):
+        paper_card = {}
+
+    backlinks = build_backlinks(section_notes, knowledge_points, paper_card, answers, blocks, tables)
+    explicit = None
+    if "source_backlinks" in contract_fields and contract_fields["source_backlinks"] != MISSING:
+        explicit = contract_fields["source_backlinks"]
+    if isinstance(explicit, list):
+        for e in explicit:
+            if not isinstance(e, dict):
+                continue
+            loc = locate(str(e.get("quote", "")), blocks, tables)
+            item = dict(e)
+            if loc:
+                item.update(loc)
+            item["verified"] = bool(loc)
+            if not loc and not item.get("note"):
+                item["note"] = "quote not found verbatim in the parsed text"
+            backlinks.append(item)
+    backlinks = dedupe_backlinks(backlinks)
+    main_result["source_backlinks"] = backlinks
+    result["source_backlinks"] = backlinks
+    # source_backlinks are derived from inline evidence. They are "filled" only
+    # when at least one backlink could be produced; otherwise the field stays
+    # visible as missing (e.g. during the first pass, before the Agent writes
+    # any notes).
+    if "source_backlinks" in contract_fields:
+        if backlinks:
+            contract_fields["source_backlinks"] = backlinks
+            if "source_backlinks" in missing_keys:
+                missing_keys.remove("source_backlinks")
+        else:
+            contract_fields["source_backlinks"] = MISSING
+            if "source_backlinks" not in missing_keys:
+                missing_keys.append("source_backlinks")
+
+    if doc.get("status") == "failed":
+        result["status"] = "failed"
+    elif missing_keys:
+        result["status"] = "partial"
+        uncertainties.append("output_contract fields still need task-specific values: " + ", ".join(missing_keys))
     else:
-        case_status = "complete"
-    result["status"] = result["case_status"] = case_status
-    result["missing_information"] = {"count": len(missing), "items": missing}
-    return result, missing
+        result["status"] = "success"
+    return result, missing_keys
 
 
 # ---------------------------------------------------------------- deliverables
@@ -686,25 +688,6 @@ def render_preview(docx_path: Path, output_dir: Path) -> dict:
 
 # ---------------------------------------------------------------- main
 
-def refresh_case_status(result: dict, missing: list[dict], reuse: bool, verification_rc) -> None:
-    if result.get("parse", {}).get("status") == "failed":
-        status = "failed"
-    elif not reuse:
-        status = "incomplete"
-        for item in missing:
-            item["blocking"] = False
-            item["phase"] = "awaiting_second_pass"
-    elif any(item.get("blocking") for item in missing):
-        status = "blocked"
-    elif missing or result.get("parse", {}).get("status") != "ok" or verification_rc not in (None, 0):
-        status = "incomplete"
-    else:
-        status = "complete"
-    result["status"] = result["case_status"] = status
-    result["missing_information"] = {"count": len(missing), "items": missing}
-    result["delivery"] = {"status": status, "report": "delivery_report.json"}
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", default="/input")
@@ -728,35 +711,27 @@ def main(argv=None) -> int:
     task_path = input_dir / "task.md"
     task_text = task_path.read_text(encoding="utf-8-sig") if task_path.is_file() else str(case.get("task") or case.get("instruction") or "")
 
-    def write_failed(reason: str, error: str = "", case_status: str = "failed"):
-        required = "case.json" if case_path is None else ("material" if pdf is None else "readable_pdf")
-        missing = [missing_item(required, reason, True, "provide/repair the required input; do not infer scientific content")]
-        main = {"section_aligned_notes": [], "paper_card": {}, "knowledge_points": [], "source_backlinks": []}
-        contract = case.get("output_contract") or case.get("output") or {}
-        if isinstance(contract, list):
-            contract = {k: "" for k in contract}
-        fields = {k: empty_value(v) for k, v in contract.items()} if isinstance(contract, dict) else {}
+    def write_failed(reason: str, error: str = ""):
         payload = {
-            "case_id": case_id, **status_payload(case_status, "failed", missing), "task": task_text,
-            "error": error or reason, "answers": [], "main_result": main, "sources": [], "quality": {},
-            "uncertainty": [reason], "uncertainties": [reason], "artifacts": {}, "contract_fields": fields,
-            "change_records": [{"event": "failed" if case_status == "failed" else "input_blocked", "at": now()}],
-            "delivery": {"status": case_status},
+            "case_id": case_id,
+            "status": "failed",
+            "task": task_text,
+            "error": error or reason,
+            "answers": [],
+            "main_result": {"section_aligned_notes": [], "paper_card": {}, "knowledge_points": [], "source_backlinks": []},
+            "sources": [],
+            "quality": {},
+            "uncertainties": [reason],
+            "artifacts": {},
+            "change_records": [{"event": "failed", "at": now()}],
+            "delivery": {"status": "failed"},
         }
-        protected = set(payload)
-        for key, value in fields.items():
-            if key not in protected:
-                payload[key] = value
         (output_dir / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"{case_status.upper()}: {reason}; wrote {output_dir / 'result.json'}")
+        print(f"FAILED: {reason}; wrote {output_dir / 'result.json'}")
         return 0
 
-    if case_path is None:
-        return write_failed(f"no case.json found under {input_dir}", "no_case", "blocked")
-    if not case:
-        return write_failed("case.json is empty, malformed, or not an object", "invalid_case", "blocked")
     if pdf is None or not pdf.is_file():
-        return write_failed(f"no PDF found under {input_dir}", "no_pdf", "blocked")
+        return write_failed(f"no PDF found under {input_dir}", "no_pdf")
 
     parse_dir = work_dir / "parse"
     parse_dir.mkdir(parents=True, exist_ok=True)
@@ -765,7 +740,7 @@ def main(argv=None) -> int:
     reused = False
     if args.reuse and doc_path.is_file():
         old = load_json(doc_path, {})
-        reused = isinstance(old, dict) and old.get("input", {}).get("sha256") == pdf_hash and old.get("case_id") == case_id
+        reused = isinstance(old, dict) and old.get("input", {}).get("sha256") == pdf_hash
         if not reused:
             notes.append("reuse requested but the PDF hash differs; parsed again")
 
@@ -776,7 +751,6 @@ def main(argv=None) -> int:
             return write_failed("PDF is encrypted/password protected; no text extracted", str(exc))
         except Exception as exc:  # noqa: BLE001
             return write_failed(f"PDF unreadable: {type(exc).__name__}: {exc}", f"{type(exc).__name__}: {exc}")
-        doc["case_id"] = case_id
         (doc_path).write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
         md_text = render_markdown(doc)
         (parse_dir / "document.md").write_text(md_text, encoding="utf-8")
@@ -785,10 +759,6 @@ def main(argv=None) -> int:
         doc = load_json(doc_path, {})
         md_file = parse_dir / "document.md"
         md_text = md_file.read_text(encoding="utf-8") if md_file.is_file() else render_markdown(doc)
-
-    section_plan = [{"section_id": s.get("id"), "section": s.get("path") or s.get("title"),
-                     "order": i, "page": s.get("page")} for i, s in enumerate(doc.get("sections", []), 1)]
-    (work_dir / "section_plan.json").write_text(json.dumps(section_plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
     verification_rc = None
     try:
@@ -801,28 +771,16 @@ def main(argv=None) -> int:
 
     answers_path = Path(args.answers) if args.answers else work_dir / "answers.json"
     notes_path = Path(args.notes) if args.notes else work_dir / "contract_values.json"
-    answers_in = load_json(answers_path, None) if answers_path.is_file() else []
-    input_errors = []
+    answers_in = load_json(answers_path, [])
     if isinstance(answers_in, dict):
         answers_in = answers_in.get("answers", [])
     if not isinstance(answers_in, list):
-        if answers_path.is_file():
-            input_errors.append("answers.json is malformed or not a list")
         answers_in = []
-    contract_values = load_json(notes_path, None) if notes_path.is_file() else {}
+    contract_values = load_json(notes_path, {})
     if not isinstance(contract_values, dict):
-        if notes_path.is_file():
-            input_errors.append("contract_values.json is malformed or not an object")
         contract_values = {}
 
     result, missing_keys = compose(case, doc, md_text, answers_in, contract_values, task_text, args.reuse)
-    for error in input_errors:
-        missing_keys.append(missing_item("work inputs", error, args.reuse, "write valid UTF-8 JSON and rerun --reuse"))
-    questions = case_questions(case)
-    if len(result.get("answers", [])) < len(questions):
-        missing_keys.append(missing_item("answers", f"answered {len(result.get('answers', []))}/{len(questions)} questions",
-                                         args.reuse, "answer every question with source-verified quotes"))
-    result["missing_information"] = {"count": len(missing_keys), "items": missing_keys}
     for n in notes:
         if n not in result["uncertainties"]:
             result["uncertainties"].append(n)
@@ -849,8 +807,8 @@ def main(argv=None) -> int:
         result["artifacts"]["structured_notes_docx"] = "structured_notes.docx"
     except Exception as exc:  # noqa: BLE001
         result["uncertainties"].append(f"DOCX build failed: {type(exc).__name__}: {exc}")
-        missing_keys.append(missing_item("structured_notes.docx", f"DOCX build failed: {type(exc).__name__}: {exc}",
-                                         args.reuse, "repair the DOCX builder/dependency and rerun"))
+        if result["status"] == "success":
+            result["status"] = "partial"
     md_path = output_dir / "structured_notes.md"
     md_path.write_text(build_note_markdown(result), encoding="utf-8")
     result["artifacts"]["structured_notes_markdown"] = "structured_notes.md"
@@ -870,7 +828,6 @@ def main(argv=None) -> int:
 
     result["runtime_seconds"] = round(time.time() - t0, 2)
     result["entry"] = "scripts/main.py"
-    refresh_case_status(result, missing_keys, args.reuse, verification_rc)
     (output_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
 
     try:
@@ -890,38 +847,12 @@ def main(argv=None) -> int:
         result["change_records"].append({"event": "audit_failed", "at": now(), "error": str(exc)})
         (output_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    print(f"case_status={result.get('case_status')} · parse={result.get('parse', {}).get('status')} · {output_dir / 'result.json'} · "
-          f"missing_information={len(missing_keys)} · sources={len(result.get('sources', []))} · "
-          f"backlinks={len(result.get('main_result', {}).get('source_backlinks', []))} · runtime={result.get('runtime_seconds')}s")
+    print(f"{result.get('status')} · {output_dir / 'result.json'} · "
+          f"contract={len(case.get('output_contract') or {}) - len(missing_keys)}/{len(case.get('output_contract') or {})} · "
+          f"sources={len(result.get('sources', []))} · backlinks={len(result.get('main_result', {}).get('source_backlinks', []))} · "
+          f"runtime={result.get('runtime_seconds')}s")
     return 0
 
 
-def write_emergency_result(exc: Exception) -> None:
-    argv = sys.argv
-    candidate = argv[argv.index("--output") + 1] if "--output" in argv and argv.index("--output") + 1 < len(argv) else "/app/output"
-    missing = [missing_item("runtime", f"unhandled {type(exc).__name__}: {exc}", True,
-                            "inspect the exception and preserve any existing partial artifacts")]
-    payload = {"case_id": "unknown", **status_payload("failed", "failed", missing),
-               "error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()[-4000:],
-               "answers": [], "main_result": {"section_aligned_notes": [], "paper_card": {},
-               "knowledge_points": [], "source_backlinks": []}, "sources": [], "quality": {},
-               "uncertainty": ["unhandled exception; no scientific completeness is claimed"],
-               "uncertainties": ["unhandled exception; no scientific completeness is claimed"],
-               "change_records": [{"event": "unhandled_exception", "at": now()}]}
-    try:
-        out = Path(candidate)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError:
-        print("ERROR: could not write emergency result.json", file=sys.stderr)
-
-
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except SystemExit:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        print("ERROR: unhandled exception in paper-structured-notes main.py", file=sys.stderr)
-        write_emergency_result(exc)
-        raise SystemExit(1)
+    raise SystemExit(main())

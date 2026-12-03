@@ -243,10 +243,6 @@ def split_references(blocks: list[Block]) -> list[dict]:
             continue
         if not in_refs:
             continue
-        # Footnotes are emitted after page body text and can therefore follow
-        # the reference list in reading order; they are not reference continuations.
-        if b.kind in ("footnote", "caption", "equation", "title", "authors", "affiliation", "abstract"):
-            continue
         txt = " ".join(b.text.split())
         if not txt:
             continue
@@ -274,13 +270,11 @@ def split_references(blocks: list[Block]) -> list[dict]:
                 "page": b.page,
                 "bbox": list(b.bbox),
                 "numbered": bool(m),
-                "evidence": [{"page": b.page, "bbox": list(b.bbox), "source_id": b.block_id}],
             }
             b.kind = "reference"
             b.role = "reference"
         elif current is not None:
             current["text"] += " " + body
-            current["evidence"].append({"page": b.page, "bbox": list(b.bbox), "source_id": b.block_id})
             b.kind = "reference"
             b.role = "reference"
     if current:

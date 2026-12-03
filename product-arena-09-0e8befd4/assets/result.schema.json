@@ -1,49 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://nanopub.example/schema/result/2.0",
+  "$id": "https://nanopub.example/schema/result/1.0",
   "title": "Nanopublication extraction result",
-  "description": "Every original output_contract key occurs with the same value at the root and under contract_fields. Parse health and case completion are independent.",
+  "description": "Final structured result for one scientific reading case. Every original output_contract key is preserved both at top level and under contract_fields.",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "contract_fields", "sources", "uncertainty", "missing_information", "change_records", "delivery"],
+  "required": ["case_id", "status", "main_result", "sources", "uncertainty", "change_records", "delivery"],
   "additionalProperties": true,
   "properties": {
     "case_id": {"type": "string"},
-    "status": {"type": "string", "enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"type": "string", "enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status", "materials", "parsed_materials", "details"],
-      "properties": {
-        "status": {"type": "string", "enum": ["ok", "partial", "failed"]},
-        "materials": {"type": "integer", "minimum": 0},
-        "parsed_materials": {"type": "integer", "minimum": 0},
-        "details": {"type": "array"}
-      }
-    },
+    "status": {"type": "string", "enum": ["success", "partial", "failed"]},
     "task": {"type": "string"},
     "answers": {"type": ["array", "object"]},
-    "main_result": {"type": "object"},
-    "contract_fields": {"type": "object"},
-    "assertions": {"type": ["array", "null"]},
-    "evidence_bindings": {"type": ["array", "null"]},
-    "provenance": {"type": ["object", "null"]},
-    "quality_checks": {"type": ["array", "null"]},
-    "machine_readable_export": {"type": ["object", "null"]},
-    "sources": {"type": "array"},
-    "uncertainty": {"type": "array", "items": {"type": "string"}},
-    "missing_information": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["field", "required", "phase", "reason", "action"],
-        "properties": {
-          "field": {"type": "string"}, "required": {"const": true},
-          "phase": {"type": "string"}, "reason": {"type": "string"}, "action": {"type": "string"}
-        }
+    "main_result": {
+      "type": "object",
+      "properties": {
+        "assertions": {"type": "array"},
+        "evidence_bindings": {"type": "array"},
+        "provenance": {"type": "object"},
+        "quality_checks": {"type": "array"},
+        "machine_readable_export": {"type": "object"}
       }
     },
+    "contract_fields": {"type": "object"},
+    "assertions": {"type": "array", "description": "Top-level copy of the output_contract field"},
+    "evidence_bindings": {"type": "array", "description": "Top-level copy of the output_contract field"},
+    "provenance": {"type": "object", "description": "Top-level copy of the output_contract field"},
+    "quality_checks": {"type": "array", "description": "Top-level copy of the output_contract field"},
+    "machine_readable_export": {"type": "object", "description": "Top-level copy of the output_contract field"},
+    "sources": {"type": "array"},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
     "artifacts": {"type": "object"},
-    "change_records": {"type": "array", "items": {"type": "object"}},
+    "change_records": {"type": "array"},
     "generated_at": {"type": "string"},
     "delivery": {"type": "object"}
   }

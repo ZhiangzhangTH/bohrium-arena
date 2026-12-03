@@ -31,16 +31,14 @@ def load_json(path: Path, default):
         return default
 
 
-def locate(quote: str, blocks: list[dict], tables: list[dict], source_id: str = "") -> dict | None:
+def locate(quote: str, blocks: list[dict], tables: list[dict]) -> dict | None:
     q = norm(quote)
     if not q:
         return None
     for b in blocks:
-        if (not source_id or b["id"] == source_id) and q in norm(b.get("text", "")):
+        if q in norm(b.get("text", "")):
             return {"source_id": b["id"], "page": b["page"], "bbox": b["bbox"], "kind": b["type"]}
     for t in tables:
-        if source_id and t["id"] != source_id:
-            continue
         haystack = "\n".join(str(t.get(k, "")) for k in ("markdown", "caption"))
         haystack += "\n" + " ".join(str(c.get("text", "")) for c in t.get("cells", []))
         if q in norm(haystack):
@@ -69,40 +67,7 @@ def empty_value(descriptor) -> object:
 
 
 def missing_value(value: object) -> bool:
-    if isinstance(value, str) and value.strip().casefold() in ("<missing>", "missing", "tbd", "todo"):
-        return True
     return value is None or value == "" or value == [] or value == {}
-
-
-def required_fields(fields: dict) -> list[str]:
-    """Contract fields are required unless explicitly marked optional."""
-    required = []
-    for key, descriptor in fields.items():
-        if isinstance(descriptor, dict) and (
-            descriptor.get("required") is False or descriptor.get("optional") is True
-        ):
-            continue
-        required.append(key)
-    return required
-
-
-def missing_information(fields: dict, payload: dict) -> list[dict]:
-    return [
-        {
-            "field": key,
-            "reason": "required output_contract field has no evidence-backed nonempty value",
-            "needed": fields.get(key),
-            "action": "read the cited PDF evidence and provide this field in contract_values.json; do not guess",
-        }
-        for key in required_fields(fields)
-        if key not in payload or missing_value(payload.get(key))
-    ]
-
-
-def parse_status(document_status: str) -> str:
-    return {"success": "ok", "ok": "ok", "partial": "partial", "failed": "failed"}.get(
-        document_status, "failed"
-    )
 
 
 def abstract_text(doc: dict) -> str:
@@ -177,7 +142,7 @@ def merge_answers(answers_in: list, doc: dict) -> tuple[list, list[str]]:
         for e in a.get("evidence", []):
             if not isinstance(e, dict):
                 continue
-            loc = locate(str(e.get("quote", "")), doc["blocks"], doc["tables"], str(e.get("source_id", "")))
+            loc = locate(str(e.get("quote", "")), doc["blocks"], doc["tables"])
             if loc:
                 ev.append({**e, **loc, "verified": True})
             else:
@@ -228,19 +193,6 @@ def main(argv=None) -> int:
         {"id": t["id"], "page": t["page"], "bbox": t["bbox"], "kind": "table",
          "section": "", "text": t.get("caption", "")}
         for t in doc["tables"]
-    ] + [
-        {"id": f"p{f['page']}-f{i}", "page": f["page"], "bbox": f["bbox"], "kind": "figure",
-         "section": "", "text": f.get("caption", "")}
-        for i, f in enumerate(doc.get("figures", []), 1)
-    ] + [
-        {"id": f"p{h['page']}-h{i}", "page": h["page"], "bbox": h["bbox"], "kind": "running_head",
-         "section": "", "text": h.get("text", "")}
-        for i, h in enumerate(doc.get("running_heads", []), 1)
-    ] + [
-        {"id": r["id"], "page": r["page"], "bbox": r["bbox"], "kind": "reference",
-         "section": "References", "text": r.get("text", ""),
-         "evidence": r.get("evidence", [])}
-        for r in doc.get("references", [])
     ]
     uncertainties = list(doc.get("uncertainties", []))
     if unresolved:
@@ -263,13 +215,9 @@ def main(argv=None) -> int:
         "blocks": doc["blocks"],
         "markdown": (parse_dir / "document.md").read_text(encoding="utf-8"),
     }
-    initial_case_status = "failed" if parse_status(doc.get("status", "failed")) == "failed" else "incomplete"
     result = {
         "case_id": str(case_id),
-        "status": initial_case_status,
-        "case_status": initial_case_status,
-        "parse": {"status": parse_status(doc.get("status", "failed")),
-                  "document_status": doc.get("status", "failed")},
+        "status": doc.get("status", "success"),
         "task": task_text,
         "input": {"path": doc["input"]["path"], "sha256": doc["input"]["sha256"],
                   "pages": doc["input"]["pages"], "parsed_pages": doc["input"].get("parsed_pages")},
@@ -278,8 +226,6 @@ def main(argv=None) -> int:
         "quality": doc["quality"],
         "sources": sources,
         "uncertainties": uncertainties,
-        "uncertainty": uncertainties,
-        "missing_information": [],
         "artifacts": {},
         "runtime_seconds": doc.get("runtime_seconds"),
         "change_records": [{"event": "composed_result", "at": datetime.now(timezone.utc).isoformat()}],
@@ -290,8 +236,7 @@ def main(argv=None) -> int:
     if not isinstance(supplied, dict):
         supplied = {}
     contract_values, contract_provenance, unmapped = {}, {}, []
-    protected = {"case_id", "status", "case_status", "parse", "artifacts", "change_records",
-                 "uncertainty", "uncertainties", "missing_information"}
+    protected = {"case_id", "status", "artifacts", "change_records"}
     for key, descriptor in fields.items():
         value = automatic_contract_value(key, descriptor, main_result, result)
         if key in supplied:
@@ -303,38 +248,33 @@ def main(argv=None) -> int:
                 for item in evidence if isinstance(evidence, list) else []:
                     if not isinstance(item, dict):
                         continue
-                    loc = locate(str(item.get("quote", "")), doc["blocks"], doc["tables"], str(item.get("source_id", "")))
+                    loc = locate(str(item.get("quote", "")), doc["blocks"], doc["tables"])
                     checked.append({**item, **(loc or {}), "verified": bool(loc)})
                 contract_provenance[key] = checked
             else:
                 value = raw
-        if missing_value(value):
-            value = empty_value(descriptor)
-            if key in required_fields(fields):
-                unmapped.append(key)
+        elif missing_value(value):
+            unmapped.append(key)
         contract_values[key] = value
         if key not in protected:
             result[key] = value
     result["contract_fields"] = contract_values
     if contract_provenance:
         result["contract_provenance"] = contract_provenance
-    result["missing_information"] = missing_information(fields, result)
     if unmapped:
-        result["uncertainties"].append("required output_contract fields need evidence-backed values: " + ", ".join(unmapped))
-    result["uncertainty"] = result["uncertainties"]
-    if result["missing_information"] and result["case_status"] != "failed":
-        result["case_status"] = result["status"] = "blocked"
+        result["uncertainties"].append("output_contract fields still need task-specific values: " + ", ".join(unmapped))
+        if result["status"] == "success":
+            result["status"] = "partial"
 
     out = Path(args.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    for name, artifact_key in (("document.json", "document_json"), ("document.md", "document_markdown"),
-                               ("quality.json", "quality_json"), ("verification.json", "verification_json")):
+    for name in ("document.json", "document.md", "quality.json", "verification.json"):
         src = parse_dir / name
         if src.is_file():
             target = out.parent / name
             if src != target:
                 shutil.copy2(src, target)
-            result["artifacts"][artifact_key] = name
+            result["artifacts"][name.rsplit(".", 1)[0]] = name
     previous = load_json(out, {})
     if isinstance(previous, dict):
         prior_changes = previous.get("change_records", [])

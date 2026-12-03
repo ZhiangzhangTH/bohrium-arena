@@ -1,29 +1,20 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "literature-translator/result/2.0",
-  "title": "literature-translator result.json (contract fields are additionally mirrored at root)",
+  "$id": "literature-translator/result/1.0",
+  "title": "literature-translator result.json (optional schema)",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "contract_fields", "missing_information", "sources", "uncertainty", "change_records"],
+  "required": ["case_id", "status", "sources", "uncertainty", "change_records", "contract_fields"],
   "properties": {
     "case_id": {"type": "string"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status"],
-      "properties": {"status": {"enum": ["ok", "partial", "failed"]}}
-    },
+    "status": {"enum": ["success", "partial", "failed"]},
     "task": {"type": "string"},
     "answers": {"type": "array", "items": {"$ref": "#/definitions/answer"}},
     "main_result": {"type": "object"},
     "contract_fields": {"type": "object"},
-    "missing_information": {"$ref": "#/definitions/missing_information"},
     "sources": {"type": "array", "items": {"$ref": "#/definitions/source"}},
     "uncertainty": {"type": "array", "items": {"type": "string"}},
     "change_records": {"type": "array", "items": {"type": "object"}},
     "artifacts": {"type": "object"},
-    "translation_quality": {"type": "object"},
-    "terminology_lock_sha256": {"type": "string"},
     "generated_at": {"type": "string"},
     "runtime_seconds": {"type": "number"},
     "plan": {
@@ -32,10 +23,8 @@
         "total_paragraphs": {"type": "integer"},
         "translated_paragraphs": {"type": "integer"},
         "missing_paragraphs": {"type": "array", "items": {"type": "string"}},
-        "cross_page_continuations": {"type": "integer"},
         "terminology_entries": {"type": "integer"},
-        "terminology_with_translation": {"type": "integer"},
-        "terminology_issues": {"type": "integer"}
+        "terminology_with_translation": {"type": "integer"}
       }
     },
     "terminology_table": {"$ref": "#/definitions/terminology_table"},
@@ -44,30 +33,12 @@
     "untranslated_or_uncertain": {"type": "array", "items": {"type": "object"}}
   },
   "definitions": {
-    "missing_information": {
-      "type": "object",
-      "required": ["count", "items"],
-      "properties": {
-        "count": {"type": "integer"},
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["field", "reason", "required", "blocking", "action"],
-            "properties": {
-              "field": {"type": "string"}, "reason": {"type": "string"},
-              "required": {"type": "boolean"}, "blocking": {"type": "boolean"},
-              "action": {"type": "string"}, "phase": {"type": "string"}
-            }
-          }
-        }
-      }
-    },
     "answer": {
       "type": "object",
-      "required": ["question", "answer", "evidence"],
+      "required": ["question", "answer"],
       "properties": {
-        "question": {"type": "string"}, "answer": {"type": "string"},
+        "question": {"type": "string"},
+        "answer": {"type": "string"},
         "evidence": {"type": "array", "items": {"type": "object"}},
         "uncertainty": {"type": "string"}
       }
@@ -75,26 +46,30 @@
     "source": {
       "type": "object",
       "properties": {
-        "id": {"type": "string"}, "page": {"type": ["integer", "null"]},
+        "id": {"type": "string"},
+        "page": {"type": ["integer", "null"]},
         "bbox": {"type": "array", "items": {"type": "number"}},
-        "kind": {"type": "string"}, "section": {"type": "string"}, "quote": {"type": "string"}
+        "kind": {"type": "string"},
+        "section": {"type": "string"},
+        "quote": {"type": "string"}
       }
     },
     "terminology_table": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["term_id", "term", "translation", "locked"],
+        "required": ["term_id", "term"],
         "properties": {
-          "term_id": {"type": "string"}, "term": {"type": "string"},
-          "abbreviation": {"type": "string"}, "full_form": {"type": "string"},
-          "translation": {"type": "string"}, "locked": {"type": "boolean"},
-          "source_variants": {"type": "array", "items": {"type": "string"}},
-          "target_surface_forms": {"type": "array", "items": {"type": "string"}},
-          "keep_original": {"type": "boolean"}, "domain": {"type": "string"},
+          "term_id": {"type": "string"},
+          "term": {"type": "string"},
+          "abbreviation": {"type": "string"},
+          "full_form": {"type": "string"},
+          "translation": {"type": "string"},
+          "domain": {"type": "string"},
           "frequency": {"type": "integer"},
           "occurrence_paragraph_ids": {"type": "array", "items": {"type": "string"}},
-          "translation_basis": {"type": "string"}, "note": {"type": "string"}
+          "translation_basis": {"type": "string"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -102,23 +77,24 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["paragraph_id", "source_key", "source_text", "translation", "fidelity_checks"],
+        "required": ["paragraph_id", "source_text", "translation"],
         "properties": {
-          "paragraph_id": {"type": "string"}, "source_key": {"type": "string"},
-          "type": {"type": "string"}, "section": {"type": "string"},
-          "page": {"type": ["integer", "null"]}, "pages": {"type": "array", "items": {"type": "integer"}},
+          "paragraph_id": {"type": "string"},
+          "type": {"type": "string"},
+          "section": {"type": "string"},
+          "page": {"type": ["integer", "null"]},
+          "pages": {"type": "array", "items": {"type": "integer"}},
           "source_ids": {"type": "array", "items": {"type": "string"}},
-          "source_text": {"type": "string"}, "translation": {"type": "string"},
-          "translation_basis": {"type": "string"}, "uncertain": {"type": "boolean"},
-          "keep_original": {"type": "boolean"},
+          "source_text": {"type": "string"},
+          "translation": {"type": "string"},
+          "translation_basis": {"type": "string"},
+          "uncertain": {"type": "boolean"},
           "continuation": {"type": "array", "items": {"type": "string"}},
-          "continuation_links": {"type": "array", "items": {"type": "object"}},
           "flags": {"type": "array", "items": {"type": "string"}},
-          "fidelity_checks": {"type": "array", "items": {"type": "object"}},
-          "fidelity_status": {"enum": ["ok", "failed"]},
-          "equation_number": {"type": ["string", "null"]},
-          "reference_index": {"type": ["integer", "null"]},
-          "table_caption": {"type": "string"}, "table_markdown": {"type": "string"}
+          "equation_number": {"type": "string"},
+          "reference_index": {"type": "integer"},
+          "table_caption": {"type": "string"},
+          "table_markdown": {"type": "string"}
         }
       }
     }

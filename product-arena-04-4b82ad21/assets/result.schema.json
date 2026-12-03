@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "intro-writer result.json",
+  "type": "object",
+  "required": ["case_id", "status", "main_result", "sources", "uncertainty", "change_records"],
+  "properties": {
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id"},
+    "status": {"enum": ["success", "partial", "failed"]},
+    "task": {"type": "string"},
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "evidence"],
+        "properties": {
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "uncertainty": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["quote"],
+              "properties": {
+                "quote": {"type": "string"},
+                "source_id": {"type": "string"},
+                "verified": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "main_result": {
+      "type": "object",
+      "description": "四个部分 + 引用锚点的规范结构，与 output_contract 键对应",
+      "properties": {
+        "background": {},
+        "related_work": {},
+        "research_gap": {},
+        "contributions": {},
+        "citation_anchors": {"type": "array"}
+      }
+    },
+    "contract_fields": {"type": "object"},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "kind", "material"],
+        "properties": {
+          "source_id": {"type": "string"},
+          "kind": {"type": "string"},
+          "material": {"type": "string"},
+          "quote": {"type": "string"}
+        }
+      }
+    },
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "artifacts": {"type": "object"},
+    "delivery": {"type": "object"},
+    "change_records": {"type": "array", "items": {"type": "object"}},
+    "generated_at": {"type": "string"}
+  }
+}

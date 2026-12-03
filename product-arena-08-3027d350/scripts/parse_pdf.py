@@ -19,32 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pdfdoc import build_result, parse, render_markdown  # noqa: E402
 
 
-def failed_payload(case_id: str, contract: dict | None, error: str, reason: str) -> dict:
-    import compose_result
-    fields = (contract or {}).get("output_contract") or (contract or {}).get("output") or {}
-    if not isinstance(fields, dict):
-        fields = {}
-    payload = {
-        "case_id": case_id, "status": "failed", "case_status": "failed",
-        "parse": {"status": "failed", "reason": reason}, "error": error, "reason": reason,
-        "main_result": {"title": "", "authors": [], "abstract": "", "sections": [], "tables": [],
-                        "logical_tables": [], "equations": [], "references": [], "figures": [],
-                        "running_heads": [], "blocks": [], "markdown": ""},
-        "sources": [], "uncertainties": [error], "uncertainty": [error],
-        "missing_information": [{"field": "input_pdf", "reason": error,
-                                 "needed": "a readable, unencrypted source PDF",
-                                 "action": "correct the input and rerun"}],
-        "change_records": [{"event": "parse_failed", "reason": reason}],
-        "contract_fields": {},
-    }
-    for key, descriptor in fields.items():
-        value = compose_result.empty_value(descriptor)
-        payload["contract_fields"][key] = value
-        if key not in payload:
-            payload[key] = value
-    return payload
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", required=True, help="input PDF")
@@ -75,12 +49,23 @@ def main(argv: list[str] | None = None) -> int:
     try:
         doc = parse(str(src), ocr_mode=args.ocr, max_pages=args.pages)
     except PermissionError as exc:
-        payload = failed_payload(case_id, contract, str(exc), "encrypted_pdf")
+        payload = {
+            "case_id": case_id,
+            "status": "failed",
+            "error": str(exc),
+            "reason": "encrypted_pdf",
+            "uncertainties": ["document is encrypted; no text extracted"],
+        }
         (out / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:  # malformed or unsupported file
-        payload = failed_payload(case_id, contract, f"{type(exc).__name__}: {exc}", "unreadable_pdf")
+        payload = {
+            "case_id": case_id,
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+            "reason": "unreadable_pdf",
+        }
         (out / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1

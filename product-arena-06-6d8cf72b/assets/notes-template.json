@@ -1,49 +1,41 @@
 {
-  "_comment": "SYNTHETIC interface example only. Copy the shape to work/contract_values.json; replace every value from the actual case. Contract keys must come from case.json output_contract.",
+  "_comment": "这是 Agent 第二遍写 work/contract_values.json 的模板；键名必须来自 /input/case.json 的 output_contract。以下内容全部是示意值，不是正式案例答案。",
   "section_aligned_notes": [
     {
       "id": "s1",
-      "section_id": "sec1",
-      "section": "1 Actual source heading",
-      "order": 1,
-      "purpose": "Actual role of this section",
-      "method": "",
-      "result": "Actual result or argument in this section",
-      "conclusion": "Actual conclusion and transition",
+      "section": "<从 document.json 的 sections[].path 选择真实章节，例如 '1 Introduction'，不得虚构>",
+      "purpose": "<本节在全文论证中的作用/目的>",
+      "method": "<本节采用的方法或做法；没有就写空字符串>",
+      "result": "<本节得到的内容/结果；没有就写空字符串>",
+      "conclusion": "<本节结论，以及它如何承接下一节>",
       "evidence": [
-        {"source_id": "p1-b2", "quote": "verbatim source span of at least eight characters"}
+        {"source_id": "p1-b2", "quote": "<本节目的句的原文短引，含页码锚点，必须能逐字定位>"}
       ]
     }
   ],
   "paper_card": {
-    "research_question": "Actual research question",
-    "data": "Actual dataset, sample size and provenance",
-    "method": "Actual method and settings",
-    "conditions": "Actual assumptions and applicability conditions",
-    "main_findings": "Actual findings with numbers and units",
-    "limitations": "Actual author-reported limitations",
+    "research_question": "<研究问题/目标，保留条件限定>",
+    "data": "<数据：样本/数据集/来源/划分>",
+    "method": "<方法：模型/参数/基线/指标>",
+    "conditions": "<结论成立的前提条件；未报告则写未报告>",
+    "main_findings": "<主要发现：数字、单位、对比结论>",
+    "limitations": "<作者报告的局限；未报告则写未报告>",
     "evidence": {
-      "research_question": [{"source_id": "p1-b3", "quote": "verbatim research goal span"}],
-      "data": [{"source_id": "p4-t1", "quote": "verbatim data description span"}],
-      "method": [{"source_id": "p3-b1", "quote": "verbatim method description span"}],
-      "conditions": [{"source_id": "p3-b2", "quote": "verbatim experimental condition span"}],
-      "main_findings": [{"source_id": "p5-t2", "quote": "verbatim result with number and unit"}],
-      "limitations": [{"source_id": "p6-b2", "quote": "verbatim author limitation span"}]
+      "research_question": [{"source_id": "p1-b3", "quote": "<原文短引>"}],
+      "data": [{"source_id": "p4-t1", "quote": "<数据表或方法段短引>"}],
+      "method": [{"source_id": "p3-b1", "quote": "<方法段短引>"}],
+      "main_findings": [{"source_id": "p5-t2", "quote": "<结果表/段落短引>"}],
+      "limitations": [{"source_id": "p6-b2", "quote": "<局限段短引>"}]
     }
-  },
-  "not_reported_shape": {
-    "status": "not_reported",
-    "value": "原文未报告",
-    "scope": "Actual sections checked; use only after reading, never as a substitute for an unfilled field"
   },
   "knowledge_points": [
     {
       "id": "kp1",
-      "type": "concept",
-      "term": "Actual term",
-      "aliases": ["Actual abbreviation"],
-      "statement": "One source-supported searchable statement",
-      "evidence": [{"source_id": "p2-b1", "quote": "verbatim definition or conclusion span"}]
+      "type": "concept | variable | method | conclusion | term",
+      "term": "<规范术语，例如 F1 score>",
+      "aliases": ["<同义/缩写，例如 F1>", "<例如 F-measure>"],
+      "statement": "<一句可检索的定义/变量含义/方法要点/结论；不与其他条目矛盾>",
+      "evidence": [{"source_id": "p2-b1", "quote": "<定义或结论的原文短引>"}]
     }
   ],
   "source_backlinks": []

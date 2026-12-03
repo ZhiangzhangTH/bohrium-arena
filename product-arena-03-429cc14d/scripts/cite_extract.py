@@ -38,7 +38,7 @@ AUTHOR_YEAR = re.compile(
     r"|\b([A-Z\u4e00-\u9fff][A-Za-z\u4e00-\u9fff\-']{1,30})\s+\((1[89]\d{2}|20\d{2}[a-z]?)\)"
 )
 
-_SENT_SPLIT = re.compile(r"(?<=[。！？!?；;])\s*|(?<=[.])\s+(?=[A-Z0-9])|\n+")
+_SENT_SPLIT = re.compile(r"(?<=[。！？!?；;])\s*|\n+")
 
 
 def extract_text(path: Path) -> str:
@@ -143,7 +143,7 @@ def analyze(text: str) -> dict:
                 styles.add("author_year")
 
     style = "mixed" if len(styles) > 1 else (next(iter(styles)) if styles else "unknown")
-    return {"status": "ok", "warnings": [], "style": style, "paragraphs": para_records, "sentences": sentences,
+    return {"style": style, "paragraphs": para_records, "sentences": sentences,
             "markers": markers, "counts": {"paragraphs": len(para_records),
                                            "sentences": len(sentences),
                                            "markers": len(markers)}}
@@ -194,22 +194,16 @@ def _merge(results: list[dict]) -> dict:
             paragraphs.append({"id": f"p{p_off + int(p['id'][1:])}", "text": p["text"],
                                "file": doc["name"]})
         p_off += doc["counts"]["paragraphs"]
-        doc_s_off = s_off
         for s in doc["sentences"]:
             local_p = int(s["paragraph"][1:])
             sentences.append({**s, "id": f"s{s_off + int(s['id'][1:])}",
                               "paragraph": f"p{doc_p_off + local_p}", "file": doc["name"]})
         s_off += doc["counts"]["sentences"]
         for m in doc["markers"]:
-            local_p = int(m["paragraph"][1:])
-            local_s = int(m["sentence"][1:])
             markers.append({**m, "id": f"m{m_off + int(m['id'][1:])}",
-                            "paragraph": f"p{doc_p_off + local_p}",
-                            "sentence": f"s{doc_s_off + local_s}",
                             "file": doc["name"]})
         m_off += doc["counts"]["markers"]
-    return {"status": "ok" if results else "failed", "warnings": [] if results else ["no parseable manuscript"],
-            "style": style, "paragraphs": paragraphs, "sentences": sentences,
+    return {"style": style, "paragraphs": paragraphs, "sentences": sentences,
             "markers": markers, "counts": {"paragraphs": len(paragraphs),
                                            "sentences": len(sentences),
                                            "markers": len(markers)}}

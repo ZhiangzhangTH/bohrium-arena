@@ -4,7 +4,7 @@
 
 ```
 schema            "pdf-literature-doc/1.0"
-status            success | partial | failed（解析器内部文档状态；平台 result.json 使用下方分离状态）
+status            success | partial | failed
 input             path, sha256, pages, parsed_pages, encrypted, needs_password, producer
 metadata          title, title_source(layout|pdf_metadata), authors[], pdf_metadata, page_size, body_font_size, median_line_pitch
 running_heads[]   text, page, bbox, reason(page_number|repeated_header|repeated_footer)
@@ -16,7 +16,7 @@ tables[]          id, page, bbox, caption, caption_bbox, n_rows, n_cols, source(
 logical_tables[]  id, table_ids[], pages[], n_rows, n_cols, caption, combined_markdown
 equations[]       id, page, bbox, number, text, markup, block
 figures[]         page, bbox, caption, caption_bbox
-references[]      id, index, text, page, bbox, numbered, evidence[source_id,page,bbox]
+references[]      id, index, text, page, bbox, numbered
 quality           pages, digital_chars, extracted_chars, char_coverage, running_heads_removed,
                   order_violations, order_violation_examples, tables, table_cells, merged_cells,
                   tables_with_caption, equations, numbered_equations, sections, references, figures,
@@ -46,15 +46,7 @@ runtime_seconds
 
 ## result.json（平台交付）
 
-`compose_result.py` 生成。原 `output_contract` 每个键都镜像到根对象和 `contract_fields`。固定字段包括：
-
-- `case_id`、`sources[]`、`uncertainty[]`（兼容别名 `uncertainties[]`）、`change_records[]`；
-- `parse.status = ok | partial | failed`，只描述 PDF 解析与回读；
-- `case_status = complete | incomplete | blocked | failed`，根 `status` 是其兼容镜像；
-- 骨架为 `incomplete`；必填字段缺失时为 `blocked`，并写 `missing_information[] = {field, reason, needed, action}`；
-- 顶层异常为 `failed`，不得把空骨架、占位符或局部产物标为成功。
-
-`sources[]` 覆盖 block、表格、图、页眉页脚和参考文献；`answers[].evidence[]` 每条引文带 `verified`。参考文献另有 `evidence[]`，逐段记录 `source_id/page/bbox`。
+`compose_result.py` 生成，字段见 SKILL.md 第 5 节。`sources[]` 覆盖所有 block 与表格，`answers[].evidence[]` 中每条引文都带 `verified`。
 
 ## 质量指标解释
 

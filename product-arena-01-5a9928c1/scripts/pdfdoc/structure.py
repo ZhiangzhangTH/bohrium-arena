@@ -313,18 +313,10 @@ def title_and_authors(blocks: list[Block], page_h: float, body_size: float) -> t
     authors = []
     if title_blocks:
         y_after = max(b.y1 for b in title_blocks)
-        structural_y = [
-            b.y0 for b in first
-            if b.y0 > y_after and (
-                b.text.lower().startswith(("abstract", "摘要"))
-                or NUMBERED_HEADING.match(" ".join(b.text.split()))
-                or ROMAN_HEADING.match(" ".join(b.text.split()))
-                or b.text.lower().rstrip(".:") in KNOWN_HEADINGS
-            )
-        ]
-        # Do not swallow numbered headings and body paragraphs as authors when
-        # a paper has no explicit Abstract block.
-        abs_y = min(structural_y, default=page_h * 0.45)
+        abs_y = min(
+            (b.y0 for b in first if b.text.lower().startswith(("abstract", "摘要"))),
+            default=page_h * 0.45,
+        )
         cand = [b for b in first if y_after < b.y0 < abs_y and b.size < max_size - 1.0]
         cand.sort(key=lambda b: b.y0)
         for b in cand[:12]:

@@ -1,39 +1,55 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Two-paper literature knowledge graph result",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "literature-kg-builder result.json",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "contract_fields", "sources", "uncertainty", "missing_information", "change_records"],
-  "additionalProperties": true,
+  "required": ["case_id", "status", "sources", "uncertainty", "change_records"],
   "properties": {
-    "case_id": {"type": "string"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status", "materials", "parsed_materials", "details"],
-      "properties": {
-        "status": {"enum": ["ok", "partial", "failed"]},
-        "materials": {"type": "integer", "minimum": 0},
-        "parsed_materials": {"type": "integer", "minimum": 0},
-        "paper_count": {"type": "integer", "minimum": 0},
-        "paragraph_count": {"type": "integer", "minimum": 0},
-        "details": {"type": "array"}
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id"},
+    "status": {"enum": ["success", "partial", "failed"]},
+    "task": {"type": "string"},
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "evidence"],
+        "properties": {
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "uncertainty": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["quote"],
+              "properties": {
+                "quote": {"type": "string"},
+                "source_id": {"type": "string"},
+                "paragraph_id": {"type": "string"},
+                "verified": {"type": "boolean", "description": "引文是否在正文段落中命中"},
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
       }
     },
-    "task": {"type": "string"},
-    "answers": {"type": "array"},
     "entities": {
       "type": "array",
       "items": {
         "type": "object",
         "required": ["id", "canonical", "type", "source_id", "paragraph_id", "quote"],
         "properties": {
-          "id": {"type": "string"}, "canonical": {"type": "string"},
+          "id": {"type": "string"},
+          "canonical": {"type": "string"},
           "aliases": {"type": "array", "items": {"type": "string"}},
           "type": {"enum": ["researcher", "material", "method", "task", "metric", "conclusion", "other"]},
-          "source_id": {"type": "string"}, "paragraph_id": {"type": "string"},
-          "quote": {"type": "string"}, "paper": {"type": "string"}, "note": {"type": "string"},
-          "verified": {"type": "boolean"}, "evidence_note": {"type": "string"}
+          "source_id": {"type": "string"},
+          "paragraph_id": {"type": "string"},
+          "quote": {"type": "string"},
+          "paper": {"type": "string"},
+          "note": {"type": "string"},
+          "verified": {"type": "boolean"},
+          "evidence_note": {"type": "string"}
         }
       }
     },
@@ -41,41 +57,65 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "subject", "object", "type", "evidence"],
+        "required": ["id", "subject", "object", "type"],
         "properties": {
-          "id": {"type": "string"}, "subject": {"type": "string"}, "object": {"type": "string"},
+          "id": {"type": "string"},
+          "subject": {"type": "string"},
+          "object": {"type": "string"},
           "type": {"enum": ["use", "compare", "outperform", "support", "contradict", "propose", "evaluate", "achieves"]},
-          "direction": {"type": "string"}, "condition": {"type": "string"},
-          "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+          "direction": {"type": "string"},
+          "condition": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {"type": "string"},
+                "paragraph_id": {"type": "string"},
+                "quote": {"type": "string"},
+                "strength": {"enum": ["direct", "indirect", "review_statement", "hypothesis"]},
+                "verified": {"type": "boolean"}
+              }
+            }
+          }
         }
       }
     },
     "source_bindings": {
       "type": "array",
       "items": {
-        "allOf": [{"$ref": "#/$defs/evidence"}],
         "type": "object",
         "required": ["target_type", "target_id", "source_id", "paragraph_id", "quote"],
-        "properties": {"target_type": {"enum": ["entity", "relation"]}, "target_id": {"type": "string"}}
+        "properties": {
+          "target_type": {"enum": ["entity", "relation"]},
+          "target_id": {"type": "string"},
+          "source_id": {"type": "string"},
+          "paragraph_id": {"type": "string"},
+          "quote": {"type": "string"},
+          "strength": {"type": "string"},
+          "verified": {"type": "boolean"}
+        }
       }
     },
     "queries": {
       "type": "array",
+      "minItems": 3,
       "items": {
         "type": "object",
-        "required": ["id", "query", "type", "params", "result"],
+        "required": ["id", "query", "type"],
         "properties": {
-          "id": {"type": "string"}, "query": {"type": "string"}, "type": {"type": "string"},
+          "id": {"type": "string"},
+          "query": {"type": "string"},
+          "type": {"type": "string"},
+          "purpose": {"type": "string"},
           "params": {"type": "object"},
           "result": {
             "type": "object",
-            "required": ["status", "subgraph", "evidence", "undetermined", "executed_by", "executed_at"],
             "properties": {
               "status": {"enum": ["ok", "no_result", "error"]},
-              "subgraph": {"type": "object", "required": ["nodes", "edges"]},
-              "evidence": {"type": "array"}, "undetermined": {"type": "string"},
-              "executed_by": {"const": "scripts/query.py"}, "executed_at": {"type": "string"},
-              "node_count": {"type": "integer"}, "edge_count": {"type": "integer"}
+              "subgraph": {"type": "object"},
+              "evidence": {"type": "array"},
+              "undetermined": {"type": "string"}
             }
           }
         }
@@ -85,42 +125,34 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "kind", "entity_ids", "decision", "basis", "evidence"],
+        "required": ["id", "kind", "entity_ids", "decision"],
         "properties": {
-          "id": {"type": "string"}, "kind": {"enum": ["merge", "no_merge"]},
+          "id": {"type": "string"},
+          "kind": {"enum": ["merge", "no_merge"]},
           "entity_ids": {"type": "array", "items": {"type": "string"}},
-          "decision": {"enum": ["merged", "keep_separate"]}, "basis": {"type": "string"},
-          "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}, "notes": {"type": "string"}
+          "decision": {"enum": ["merged", "keep_separate"]},
+          "basis": {"type": "string"},
+          "evidence": {"type": "array"},
+          "notes": {"type": "string"}
         }
       }
     },
-    "graph_export": {"type": "object"},
-    "main_result": {"type": "object"}, "contract_fields": {"type": "object"},
-    "sources": {"type": "array"},
-    "uncertainty": {"type": "array", "items": {"type": "string"}},
-    "missing_information": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["field", "required", "phase", "reason", "action"],
-        "properties": {"field": {"type": "string"}, "required": {"const": true},
-                       "phase": {"type": "string"}, "reason": {"type": "string"}, "action": {"type": "string"}}
+    "graph_export": {
+      "type": "object",
+      "properties": {
+        "files": {"type": "array", "items": {"type": "string"}},
+        "node_count": {"type": "integer"},
+        "edge_count": {"type": "integer"},
+        "query_count": {"type": "integer"}
       }
     },
+    "contract_fields": {"type": "object"},
+    "sources": {"type": "array", "description": "全部材料段落的来源锚点，供逐条回查"},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
     "change_records": {"type": "array", "items": {"type": "object"}},
-    "artifacts": {"type": "object"}, "delivery": {"type": "object"},
-    "generated_at": {"type": "string"}, "runtime_seconds": {"type": "number"}
-  },
-  "$defs": {
-    "evidence": {
-      "type": "object",
-      "required": ["source_id", "paragraph_id", "quote"],
-      "properties": {
-        "source_id": {"type": "string"}, "paragraph_id": {"type": "string"},
-        "quote": {"type": "string"},
-        "strength": {"enum": ["direct", "indirect", "review_statement", "hypothesis", ""]},
-        "verified": {"type": "boolean"}, "verification": {"type": "object"}
-      }
-    }
+    "artifacts": {"type": "object"},
+    "delivery": {"type": "object"},
+    "generated_at": {"type": "string"},
+    "runtime_seconds": {"type": "number"}
   }
 }

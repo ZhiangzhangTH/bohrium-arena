@@ -164,17 +164,9 @@ def parse(path: str, ocr_mode: str = "auto", max_pages: int | None = None):
             continue
         page_no = len(layouts) + 1
         layout = detect_layout(lines, w)
-        # A one-column figure/table must not cut the other column into a later
-        # reading region.  Only genuinely cross-gutter objects form XY bands.
-        bands = [
-            (t.bbox[1] - 28, t.bbox[3] + 3)
-            for t in pages_tables[page_no - 1]
-            if any(t.bbox[0] < g - 2 and t.bbox[2] > g + 2 for g in layout.gutters)
-        ]
+        bands = [(t.bbox[1] - 28, t.bbox[3] + 3) for t in pages_tables[page_no - 1]]
         for f in figures:
-            if f["page"] == page_no and any(
-                f["bbox"][0] < g - 2 and f["bbox"][2] > g + 2 for g in layout.gutters
-            ):
+            if f["page"] == page_no:
                 bands.append((f["bbox"][1] - 4, f["bbox"][3] + 44))
         page_ordered = build_ordered_blocks(lines, layout, page_no, h, bands)
         _mark_footnotes(page_ordered, h, body_size)
@@ -201,7 +193,7 @@ def parse(path: str, ocr_mode: str = "auto", max_pages: int | None = None):
     _attach_equation_numbers(ordered, equations)
     ordered = [b for b in ordered if b.kind != "equation_number"]
     sections = assign_sections(ordered, body_size)
-    references = []
+    references = split_references(ordered)
 
     # figure captions
     for fig in figures:
@@ -249,10 +241,6 @@ def parse(path: str, ocr_mode: str = "auto", max_pages: int | None = None):
         if notes:
             b.flags.append("hyphenated_line_break")
 
-    # Reference splitting comes after IDs are assigned so every continuation
-    # segment has a stable, collision-free source anchor.
-    references = split_references(ordered)
-
     for i, t in enumerate(tables, 1):
         t.id = f"p{t.page}-t{i}"
     tables_mod.attach_captions(tables, ordered)
@@ -270,9 +258,7 @@ def parse(path: str, ocr_mode: str = "auto", max_pages: int | None = None):
     column_zigzag = 0
     violation_examples: list[str] = []
     for page in range(1, n_pages + 1):
-        # Footnotes are deliberately emitted after both columns; their return
-        # to column zero is not a reading-order violation.
-        seq = [b for b in ordered if b.page == page and b.column >= 0 and b.kind != "footnote"]
+        seq = [b for b in ordered if b.page == page and b.column >= 0]
         for a, b in zip(seq, seq[1:]):
             if a.column == b.column and b.y0 < a.y0 - 2:
                 order_violations += 1
@@ -609,14 +595,9 @@ def build_result(d: dict, case_id: str, contract: dict | None = None) -> dict:
                 "text": t.get("caption", ""),
             }
         )
-    from compose_result import parse_status
-    p_status = parse_status(d.get("status", "failed"))
-    case_status = "failed" if p_status == "failed" else "incomplete"
     result = {
         "case_id": case_id,
-        "status": case_status,
-        "case_status": case_status,
-        "parse": {"status": p_status, "document_status": d.get("status", "failed")},
+        "status": d.get("status", "success"),
         "schema": SCHEMA,
         "input_hash": d["input"]["sha256"],
         "document": {
@@ -635,9 +616,6 @@ def build_result(d: dict, case_id: str, contract: dict | None = None) -> dict:
         "sources": sources,
         "quality": d["quality"],
         "uncertainties": d["uncertainties"],
-        "uncertainty": d["uncertainties"],
-        "missing_information": [],
-        "change_records": [{"event": "parse_result_built", "parse_status": p_status}],
         "runtime_seconds": d.get("runtime_seconds"),
         "artifacts": {
             "document_json": "document.json",
@@ -669,17 +647,8 @@ def build_result(d: dict, case_id: str, contract: dict | None = None) -> dict:
                     filled[key] = None
                     unmapped.append(key)
             result["contract_fields"] = filled
-            for key, value in filled.items():
-                if key not in {"case_id", "status", "case_status", "parse", "uncertainty", "uncertainties",
-                               "missing_information", "change_records"}:
-                    result[key] = value
-            from compose_result import missing_information
-            result["missing_information"] = missing_information(fields, result)
-            if result["missing_information"] and result["case_status"] != "failed":
-                result["case_status"] = result["status"] = "blocked"
             if unmapped:
                 result["uncertainties"].append(
                     "output_contract fields without a parser mapping: " + ", ".join(unmapped)
                 )
-                result["uncertainty"] = result["uncertainties"]
     return result

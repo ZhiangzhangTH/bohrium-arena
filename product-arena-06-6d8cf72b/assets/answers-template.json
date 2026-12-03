@@ -1,17 +1,13 @@
-{
-  "schema": "paper-structured-notes/answers/2.0",
-  "note": "SYNTHETIC interface example only; replace from the actual case and source PDF.",
-  "answers": [
-    {
-      "question": "Original question copied from the actual case",
-      "answer": "Complete source-supported answer preserving conditions, numbers and units",
-      "evidence": [
-        {
-          "source_id": "p3-b7",
-          "quote": "verbatim source span of at least eight characters inside p3-b7"
-        }
-      ],
-      "uncertainty": "Actual gap or conflict, or an empty string"
-    }
-  ]
-}
+[
+  {
+    "question": "<题干原文，逐字复制 case.json 的 questions 或 task.md 中的问题>",
+    "answer": "<完整、直接回答；只写解析结果支持的内容，涉及数值须能在 evidence 中找到>",
+    "evidence": [
+      {
+        "quote": "<从 PDF 中原样摘录的句子，用于定位；不要改写，含数字/单位>",
+        "source_id": "<可选：p3-b7 或 p2-t1；留空则由脚本按引文全文检索并回填>"
+      }
+    ],
+    "uncertainty": "<可选：材料未直接说明、OCR 不可靠、指标定义不一致等>"
+  }
+]

@@ -1,90 +1,124 @@
-# literature-kg-builder 使用说明（2.0）
+# literature-kg-builder 使用说明
 
-## 输入与环境
+## 适用场景
 
-处理两篇独立结构化 JATS 论文，非 PDF：`corpus-manifest.json`、`material.json`、`primary-material.json`、`secondary-material.json`，以及可选 `secondary-publisher.xml`。根 case 的 DOI/title/authors 只属于 primary；secondary 元数据来自自身或 manifest。所有位置是各自 `source_id + paragraph_id`，没有 PDF 页码。
+从两篇（或一篇）独立、真实、许可可再分发的论文文本（结构化 JSON/Markdown，非 PDF）构建一个可查询的文献知识图谱。输入材料包括：
 
-Python ≥3.10；DOCX 可选依赖见 `requirements.txt`。默认输入 `/input`、工作 `/app/work`、输出 `/app/output`。
+- `corpus-manifest.json`：各篇 DOI / 作者 / 来源哈希 / 许可证；
+- `material.json`：两篇正文段落汇总索引；
+- `primary-material.json`：第一篇原论文；
+- `secondary-material.json`：第二篇新增论文；
+- `secondary-publisher.xml`（可选）：留供核对正文线性化公式/上下标。
 
-## 两遍运行
+位置全部使用 **JATS 段落 ID**（`source_id` + `paragraph_id` + 原文短引），不是 PDF 页码。本包无 PDF 页码，不得把自建页 1 称为原 PDF 页。
+
+## 运行环境
+
+- Python ≥ 3.10；
+- 依赖：`python-docx`（见 `requirements.txt`）；
+- 平台安装位置：`/skills/weekly-skill`；
+- 输入目录 `/input`，工作目录 `/app/work`，输出目录 `/app/output`。
 
 ```bash
-python /skills/weekly-skill/scripts/main.py
-# Agent 读 work/paragraph_index.json，按需读取 work/paragraphs.jsonl 的相关行，
-# 不要一次性读入完整 work/parse.json；写 contract_values.json / answers.json
-python /skills/weekly-skill/scripts/main.py --reuse
+python -m pip install -r /skills/weekly-skill/requirements.txt
 ```
 
-首遍在索引前先写检查点，随后写 `case_status=incomplete` 骨架及 JATS 段落索引，原始 `output_contract` 键在 result 根与 `contract_fields` 中都为 null。`work/paragraph_index.json` 是紧凑定位索引，`work/paragraphs.jsonl` 每行保留一条完整段落；`result.json.sources` 仅保留 300 字符短引。第二遍必填值缺失时写显式 `missing_information[]` 对象并 `blocked`；`parse.status=ok|partial|failed` 始终独立。
+## 两遍工作流
 
-## contract_values.json 形状
+### 第一遍：写骨架与材料缓存
 
-以下为 SYNTHETIC 字段形状，不是正式案例答案；实际键名以 output_contract 为准：
+```bash
+python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work
+```
+
+- 发现 `case.json` + `task.md`；
+- 摄取四份材料，构建 JATS 段落索引；
+- 写入 `work/parse.json`（段落索引 + 论文元数据）与 `output/result.json` 骨架（含全部 `output_contract` 键，值为 `<MISSING>`）。
+
+### 中间：Agent 抽取与对齐
+
+读取 `work/parse.json`、`corpus-manifest.json`、`material.json`、`primary-material.json`、`secondary-material.json`，完成：
+
+1. 抽实体（`assets/entity-vocab.json` 受控类型）；
+2. 抽关系（`assets/relation-vocab.json` 受控类型、方向、适用条件、证据强度）；
+3. 别名对齐与跨篇合并判定（写入 `merge_conflict_records`；同名冲突/不同样本/不同数值不合并）；
+4. 绑定来源（`source_id` + `paragraph_id` + `quote` + `strength`）；
+5. 写 `work/contract_values.json`（键名 = `case.json` 的 `output_contract` 键名）与 `work/answers.json`。
+
+`contract_values.json` 示意（键名以实际 `output_contract` 为准）：
 
 ```json
 {
   "entities": [
-    {"id":"e1","canonical":"SYNTHETIC method","aliases":["SYN-M"],"type":"method",
-     "source_id":"primary","paragraph_id":"p1","quote":"actual source quote","note":"primary instance"}
+    {"id": "e1", "canonical": "方法名", "aliases": ["缩写"],
+     "type": "method", "source_id": "primary", "paragraph_id": "p3",
+     "quote": "原文短引"}
   ],
   "relations": [
-    {"id":"r1","subject":"e1","object":"e2","type":"use","direction":"subject_to_object",
-     "condition":"SYNTHETIC primary condition only","evidence":[
-       {"source_id":"primary","paragraph_id":"p2","quote":"actual relation quote","strength":"direct"}
-     ]}
+    {"id": "r1", "subject": "e1", "object": "e2", "type": "use",
+     "direction": "e1 使用 e2", "condition": "在数据集 X 上",
+     "evidence": [{"source_id": "primary", "paragraph_id": "p4",
+                   "quote": "原文短引", "strength": "direct"}]}
   ],
   "source_bindings": [
-    {"target_type":"entity","target_id":"e1","source_id":"primary","paragraph_id":"p1",
-     "quote":"actual source quote","strength":"direct"}
+    {"target_type": "entity", "target_id": "e1", "source_id": "primary",
+     "paragraph_id": "p3", "quote": "原文短引", "strength": "direct"}
   ],
   "queries": [
-    {"id":"q1","query":"SYNTHETIC lookup","type":"entity_lookup","params":{"name":"SYN-M"}},
-    {"id":"q2","query":"SYNTHETIC neighbors","type":"neighbors","params":{"entity_id":"e1"}},
-    {"id":"q3","query":"SYNTHETIC use edges","type":"relation_filter","params":{"type":"use"}}
+    {"id": "q1", "query": "方法 X 与什么比较？", "type": "neighbors",
+     "params": {"entity_id": "e1"}}
   ],
   "merge_conflict_records": [
-    {"id":"m1","kind":"no_merge","entity_ids":["e1","e5"],"decision":"keep_separate",
-     "basis":"different sample instances and conditions","evidence":[
-       {"source_id":"secondary","paragraph_id":"s2","quote":"actual distinguishing quote","strength":"direct"}
-     ],"notes":"same generic label is insufficient"}
+    {"id": "m1", "kind": "merge", "entity_ids": ["e1", "e5"],
+     "decision": "merged", "basis": "两篇指同一方法：……",
+     "evidence": [{"source_id": "secondary", "paragraph_id": "p2", "quote": "原文短引"}],
+     "notes": ""}
   ],
-  "graph_export": {}
+  "graph_export": {"files": ["graph.json", "graph.graphml", "graph.md", "graph.docx"]}
 }
 ```
 
-脚本会从实体和边已有证据派生扁平 source_bindings，再与显式绑定去重；它不会创造引文或替 Agent 合并对象。合并后的图只保留规范节点，merge record 保存候选 ID、basis 和 evidence。不同样品/模型实例/数据集实例/条件/数值保持独立，不能跨篇合成结论。
-
-## 查询与证据子图
-
-| type | params | 语义 |
-|---|---|---|
-| entity_lookup | name | canonical/别名精确匹配，必要时子串匹配 |
-| neighbors | entity_id 或 name | 一跳邻域 |
-| path | from, to | 有向最短路径 |
-| type_filter | type | 指定实体类型 |
-| relation_filter | type | 指定关系类型 |
-| metric_report | metric_id 或 name | 以指标为客体的报告 |
-
-`scripts/query.py` 真正执行每个规格，写 `executed_by/executed_at/status/node_count/edge_count`。子图是闭合的：每条返回边的两个端点节点均返回。evidence 覆盖子图中的全部节点和边。`no_result/error` 保留 undetermined，但不满足至少3个 ok 证据子图的完成检查。
-
-## 导出与独立复验
-
-- `graph.json`：完整机器图谱，含 `meta.papers`、nodes、edges、source_bindings、merge_conflict_records；
-- `graph.graphml`：XML 图导入格式，完整证据仍以 graph.json 为准；
-- `query_results.json`：实际查询及证据子图；
-- `graph.md`、可选 `graph.docx`：可读副本。
+### 第二遍：合成、验证、导出与查询
 
 ```bash
-python /skills/weekly-skill/scripts/query.py \
-  --graph /app/output/graph.json --queries /app/work/query_specs.json \
-  --out /app/output/query_results.recheck.json
-python /skills/weekly-skill/scripts/kg_export.py \
-  --graph /app/output/graph.json --queries /app/output/query_results.json \
-  --out-dir /app/output/recheck
+python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
 ```
 
-## 验证与限制
+- 对每条 `quote` 在段落索引中做规范化子串回读，写入 `verified`；
+- 由 `kg_export.py` 生成 `graph.json`（主）、`graph.graphml`、`graph.md`、`graph.docx`；
+- 由 `query.py` 真实执行全部查询（≥3），结果子图 + 证据写入 `queries`；
+- 合成 `result.json`：保留全部原始 `output_contract` 字段（顶层 + `contract_fields`），含 `case_id`、`status`、`sources`、`uncertainty`、`change_records`；
+- 生成 `delivery_report.json` 审计。
 
-检查双 source_id、第二篇元数据独立、节点/边无重复或悬空、全部 quote 在声明段落命中、merge/no-merge 均有依据、至少3个真实 ok 证据查询、根契约镜像和 GraphML 可解析。`result.json.verification` 与 `delivery_report.json` 同步列出实际执行的检查及 pass/fail。部分解析、未命中、查询不足或图完整性问题至多 incomplete；第二遍必填缺失 blocked；顶层异常 failed 且退出1。
+## 单独使用脚本
 
-不解析 PDF 像素，不推断未提供图片、补充附件或底层实验/临床数据。行内公式与上下标可能线性化，应用 publisher XML 核对。DOCX 的 PDF/PNG 预览由运行时渲染器实际生成；脚本不伪造预览。
+```bash
+# 从已有 graph.json 重新导出 GraphML/Markdown/DOCX
+python scripts/kg_export.py --graph output/graph.json --out-dir output
+
+# 对 graph.json 执行查询（queries 为不含 result 的规格数组）
+python scripts/query.py --graph output/graph.json --queries work/query_specs.json --out output/query_results.json
+
+# 用 JSON spec 构建 DOCX（通用）
+python scripts/build_docx.py --spec work/docx_spec.json --out output/graph.docx
+```
+
+## 查询类型
+
+| type | 参数 | 说明 |
+|---|---|---|
+| `entity_lookup` | `name` | 按 canonical/别名查节点 |
+| `neighbors` | `entity_id` 或 `name` | 一跳邻域 |
+| `path` | `from`, `to` | 有向最短路径 |
+| `type_filter` | `type` | 某类实体全部节点 |
+| `relation_filter` | `type` | 某类关系全部边 |
+| `metric_report` | `metric_id` 或 `name` | 以某指标为客体的边 |
+
+每个查询结果都带 `status`（`ok`/`no_result`/`error`）、`subgraph`（nodes + edges）、`evidence`（回源锚点）和 `undetermined`（无法确定的说明）。
+
+## 已知限制
+
+- 只处理结构化 JSON/Markdown 文本，不解析 PDF 像素；
+- 不提供图像像素、补充附件、底层临床/实验数据时，不推断其中数值；
+- DOCX 本机生成；DOCX→PDF/PNG 预览由运行时 office-renderer 负责，本机无 LibreOffice 时如实标注；
+- 行内公式/上下标已线性化，以 `secondary-publisher.xml` 为核对依据。

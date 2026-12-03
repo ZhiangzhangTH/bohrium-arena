@@ -21,7 +21,6 @@ import re
 import sys
 import unicodedata
 from collections import deque
-from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -70,7 +69,7 @@ def _node_evidence(node: dict | None) -> list[dict]:
         return []
     return [{"target_type": "entity", "target_id": node.get("id"),
              "source_id": node.get("source_id"), "paragraph_id": node.get("paragraph_id"),
-             "quote": node.get("quote"), "verified": node.get("verified", False)}]
+             "quote": node.get("quote")}]
 
 
 def _edge_evidence(edge: dict | None) -> list[dict]:
@@ -80,30 +79,10 @@ def _edge_evidence(edge: dict | None) -> list[dict]:
 
 
 def _subgraph(graph: dict, node_ids: set, edge_ids: set) -> dict:
-    """Return a closed subgraph: every edge endpoint is also present as a node."""
-    node_ids = {str(value) for value in node_ids}
-    edges = [e for e in _edges(graph) if str(e.get("id")) in edge_ids]
-    for edge in edges:
-        node_ids.update((str(edge.get("subject")), str(edge.get("object"))))
+    node_ids = set(node_ids)
     nodes = [n for n in _nodes(graph) if str(n.get("id")) in node_ids]
+    edges = [e for e in _edges(graph) if str(e.get("id")) in edge_ids]
     return {"nodes": nodes, "edges": edges}
-
-
-def _complete_evidence(subgraph: dict) -> list[dict]:
-    """Evidence covers every returned node and edge, not only the seed node."""
-    evidence = []
-    for node in subgraph.get("nodes", []):
-        evidence.extend(_node_evidence(node))
-    for edge in subgraph.get("edges", []):
-        evidence.extend(_edge_evidence(edge))
-    unique, seen = [], set()
-    for item in evidence:
-        key = (item.get("target_type"), str(item.get("target_id")),
-               item.get("source_id"), item.get("paragraph_id"), item.get("quote"))
-        if key not in seen:
-            seen.add(key)
-            unique.append(item)
-    return unique
 
 
 def entity_lookup(graph: dict, params: dict) -> dict:
@@ -270,22 +249,13 @@ DISPATCH = {
 def run_query(graph: dict, qspec: dict) -> dict:
     fn = DISPATCH.get(str(qspec.get("type", "")))
     if fn is None:
+        return {**qspec, "result": {"status": "error", "subgraph": {"nodes": [], "edges": []},
+                                    "evidence": [], "undetermined": f"未知查询类型 {qspec.get('type')!r}"}}
+    try:
+        result = fn(graph, qspec.get("params") or {})
+    except Exception as exc:  # noqa: BLE001
         result = {"status": "error", "subgraph": {"nodes": [], "edges": []},
-                  "evidence": [], "undetermined": f"未知查询类型 {qspec.get('type')!r}"}
-    else:
-        try:
-            result = fn(graph, qspec.get("params") or {})
-            result["evidence"] = _complete_evidence(result.get("subgraph") or {})
-        except Exception as exc:  # noqa: BLE001
-            result = {"status": "error", "subgraph": {"nodes": [], "edges": []},
-                      "evidence": [], "undetermined": f"{type(exc).__name__}: {exc}"}
-    subgraph = result.get("subgraph") or {}
-    result.update({
-        "executed_by": "scripts/query.py",
-        "executed_at": datetime.now(timezone.utc).isoformat(),
-        "node_count": len(subgraph.get("nodes", [])),
-        "edge_count": len(subgraph.get("edges", [])),
-    })
+                  "evidence": [], "undetermined": f"{type(exc).__name__}: {exc}"}
     return {**qspec, "result": result}
 
 

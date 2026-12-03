@@ -188,7 +188,6 @@ def extract_terms(material: list[dict], max_terms: int = 200) -> list[dict]:
             "frequency": freq,
             "occurrence_paragraph_ids": para_ids[:20],
             "translation": "",
-            "locked": False,
             "translation_basis": "",
             "note": "",
             "source": source,

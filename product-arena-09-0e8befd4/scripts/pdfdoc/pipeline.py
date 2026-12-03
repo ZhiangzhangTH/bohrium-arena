@@ -314,7 +314,7 @@ def parse(path: str, ocr_mode: str = "auto", max_pages: int | None = None):
     if not tables and figures:
         uncertainties.append("no ruled table detected; image-based tables need visual inspection")
 
-    status = "ok"
+    status = "success"
     if empty_pages or (digital_total > 0 and coverage < 0.85):
         status = "partial"
     if digital_total == 0 and ocr_pages and min(p["confidence"] for p in ocr_pages) < 0.8:
@@ -597,7 +597,7 @@ def build_result(d: dict, case_id: str, contract: dict | None = None) -> dict:
         )
     result = {
         "case_id": case_id,
-        "status": d.get("status", "ok"),
+        "status": d.get("status", "success"),
         "schema": SCHEMA,
         "input_hash": d["input"]["sha256"],
         "document": {

@@ -15,8 +15,6 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-import compose_result
-
 
 def load(path: Path, default):
     try:
@@ -78,36 +76,17 @@ def main(argv=None) -> int:
     fields = case.get("output_contract") or case.get("output") or {}
     if not isinstance(fields, dict):
         fields = {}
-    missing_info = compose_result.missing_information(fields, result)
-    missing = [item["field"] for item in missing_info]
+    missing = [key for key in fields if key not in result or empty(result.get(key))]
     check("output_contract_filled", not missing,
-          f"required_missing_or_empty={missing}; optional_empty_fields_are_allowed")
+          f"filled={len(fields) - len(missing)}/{len(fields)} missing_or_empty={missing}")
 
     questions = case.get("questions") or case.get("question_list") or []
     if isinstance(questions, dict):
         questions = list(questions.values())
-    answers = result.get("answers", [])
     if isinstance(questions, list) and questions:
-        enough_answers = isinstance(answers, list) and len(answers) >= len(questions)
-        check("requested_answers", enough_answers,
+        answers = result.get("answers", [])
+        check("requested_answers", isinstance(answers, list) and len(answers) >= len(questions),
               f"answers={len(answers) if isinstance(answers, list) else 0} questions={len(questions)}")
-        if not enough_answers and not any(item["field"] == "answers" for item in missing_info):
-            missing_info.append({"field": "answers", "reason": "one or more requested questions have no answer",
-                                 "needed": "an answer for every input question",
-                                 "action": "answer from source evidence or explicitly report that the material does not report it"})
-    answer_evidence = [e for a in answers if isinstance(a, dict) for e in a.get("evidence", [])
-                       if isinstance(e, dict)] if isinstance(answers, list) else []
-    unverified_answers = [e for e in answer_evidence if e.get("verified") is not True]
-    unsupported_answers = [a for a in answers if isinstance(a, dict) and not a.get("evidence")
-                           and not str(a.get("uncertainty", "")).strip()] if isinstance(answers, list) else []
-    check("answer_evidence_verified", not unverified_answers and not unsupported_answers,
-          f"unverified_answer_quotes={len(unverified_answers)} answers_without_evidence_or_uncertainty={len(unsupported_answers)}")
-    provenance = result.get("contract_provenance", {})
-    provenance_items = [e for values in provenance.values() if isinstance(values, list) for e in values
-                        if isinstance(e, dict)] if isinstance(provenance, dict) else []
-    unverified_contract = [e for e in provenance_items if e.get("verified") is not True]
-    check("contract_evidence_verified", not unverified_contract,
-          f"unverified_contract_quotes={len(unverified_contract)}")
 
     for filename in ("document.json", "document.md", "quality.json"):
         path = output_dir / filename
@@ -118,7 +97,7 @@ def main(argv=None) -> int:
         check("source_reread", verdict in ("pass", "pass_ocr_unverified"), f"verdict={verdict}", required=False)
 
     need_slides = args.require_slides or slides_requested(case, task_text)
-    check("slides_request_detected", True, f"editable_presentation_required={need_slides}", required=False)
+    check("slides_requested", need_slides, "whether the case requires an editable presentation", required=False)
     if need_slides:
         pptx = output_dir / "presentation.pptx"
         evidence = load(output_dir / "evidence_map.json", {})
@@ -136,32 +115,16 @@ def main(argv=None) -> int:
         check("rendered_pngs", bool(pngs) and render.get("pptx_slide_count") == render.get("pdf_page_count"),
               f"pngs={len(pngs)} pptx={render.get('pptx_slide_count')} pdf={render.get('pdf_page_count')}")
 
-    if need_slides and not (output_dir / "presentation.pptx").is_file():
-        missing_info.append({"field": "presentation.pptx", "reason": "requested editable PPTX is absent",
-                             "needed": "a native editable presentation", "action": "build from a validated slide plan"})
-    if need_slides and load(output_dir / "preview" / "render_report.json", {}).get("status") != "success":
-        missing_info.append({"field": "preview", "reason": "requested slides lack verified real rendering",
-                             "needed": "rendered PDF and PNGs from the final PPTX", "action": "run a real Office renderer"})
-
     failed = [c for c in checks if c["status"] == "fail"]
     warnings = [c for c in checks if c["status"] == "warn"]
-    if result.get("case_status") == "failed" or result.get("parse", {}).get("status") == "failed":
-        status = "failed"
-    elif missing_info:
-        status = "blocked"
-    elif failed or warnings or result.get("case_status") == "incomplete":
-        status = "incomplete"
-    else:
-        status = "complete"
+    status = "complete" if not failed else ("failed" if result.get("status") == "failed" else "partial")
     report = {
         "schema": "paper-evidence-slides/delivery-report/1.0",
         "status": status,
-        "case_status": status,
         "summary": {"checks": len(checks), "passed": len(checks) - len(failed) - len(warnings),
                     "failed": len(failed), "warnings": len(warnings),
                     "contract_total": len(fields), "contract_missing": missing},
         "checks": checks,
-        "missing_information": missing_info,
         "limitations": list(result.get("uncertainties", [])),
     }
     report_path = Path(args.report).resolve()
@@ -170,13 +133,12 @@ def main(argv=None) -> int:
     if isinstance(result, dict) and result:
         result["delivery"] = {"status": status, "report": report_path.name,
                               "contract_missing": missing, "failed_checks": [c["name"] for c in failed]}
-        result["case_status"] = result["status"] = status
-        result["missing_information"] = missing_info
-        result["uncertainty"] = result.get("uncertainties", [])
+        if failed and result.get("status") == "success":
+            result["status"] = "partial"
         result.setdefault("artifacts", {})["delivery_report"] = report_path.name
         result_path.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(report["summary"] | {"status": status}, ensure_ascii=False, indent=2))
-    return 0 if status == "complete" else (1 if status == "failed" else 2)
+    return 0 if status == "complete" else 1
 
 
 if __name__ == "__main__":

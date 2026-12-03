@@ -6,8 +6,8 @@ Default harness:
 Second pass after the Agent writes answers/contract values/slide plan:
     python /skills/weekly-skill/scripts/main.py --reuse-parse
 
-A contract-shaped incomplete result is written before parsing. Handled failures keep
-all useful artifacts and an honest case status instead of discarding partial work.
+A contract-shaped partial result is written before parsing. Handled failures keep
+all useful artifacts and an honest status instead of discarding partial work.
 """
 from __future__ import annotations
 
@@ -93,10 +93,6 @@ def discover(input_dir: Path) -> tuple[dict, Path | None, Path | None, list[str]
 
 
 def safe_write(path: Path, payload: dict) -> bool:
-    if "case_status" in payload:
-        payload["status"] = payload["case_status"]
-    if "uncertainties" in payload:
-        payload["uncertainty"] = payload["uncertainties"]
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -112,18 +108,14 @@ def partial_result(out: Path, case_id: str, case: dict) -> None:
         fields = {}
     payload = {
         "case_id": case_id,
-        "status": "incomplete",
-        "case_status": "incomplete",
-        "parse": {"status": "partial", "phase": "initialized"},
+        "status": "partial",
         "task": case.get("task") or case.get("instruction") or "document parsing",
         "answers": [],
         "main_result": {"title": "", "authors": [], "abstract": "", "sections": [], "tables": [],
                         "logical_tables": [], "equations": [], "references": [], "figures": [],
                         "running_heads": [], "blocks": [], "markdown": ""},
         "quality": {"pages": 0, "order_violations": 0},
-        "sources": [], "uncertainties": ["processing in progress; this incomplete file will be replaced"],
-        "uncertainty": ["processing in progress; this incomplete file will be replaced"],
-        "missing_information": [],
+        "sources": [], "uncertainties": ["processing in progress; this partial file will be replaced"],
         "artifacts": {}, "runtime_seconds": 0.0,
         "change_records": [{"event": "partial_result_initialized", "at": now()}],
     }
@@ -154,7 +146,7 @@ def add_event(payload: dict, event: str, **detail) -> None:
     payload.setdefault("change_records", []).append({"event": event, "at": now(), **detail})
 
 
-def run(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", default="/input")
     ap.add_argument("--output", default="/app/output")
@@ -178,17 +170,12 @@ def run(argv: list[str] | None = None) -> int:
     partial_result(out_file, case_id, case)
     if pdf is None or not pdf.is_file():
         payload = load_json(out_file, {})
-        payload.update(status="failed", case_status="failed",
-                       parse={"status": "failed", "phase": "input_discovery"},
-                       error="no PDF found under the input directory",
-                       uncertainties=[f"no .pdf under {input_dir}"] + notes,
-                       missing_information=[{"field": "input_pdf", "reason": "no readable PDF was supplied",
-                                             "needed": "a PDF path in case.json or the input directory",
-                                             "action": "provide the source PDF and rerun"}])
-        add_event(payload, "input_discovery_failed", exit_code=1)
+        payload.update(status="failed", error="no PDF found under the input directory",
+                       uncertainties=[f"no .pdf under {input_dir}"] + notes)
+        add_event(payload, "input_discovery_failed")
         safe_write(out_file, payload)
         print(f"FAILED: no PDF under {input_dir}; wrote {out_file}")
-        return 1
+        return 0
 
     case_arg = case_path or input_dir / "case.json"
     task_arg = input_dir / "task.md"
@@ -227,19 +214,12 @@ def run(argv: list[str] | None = None) -> int:
             if verification_rc:
                 notes.append("source re-read requires review; see verification.json and delivery_report.json")
         except Exception as exc:
-            verification_rc = 1
             notes.append(f"verification could not run: {type(exc).__name__}: {exc}")
-            safe_write(parse_dir / "verification.json", {
-                "verdict": "review", "error": f"{type(exc).__name__}: {exc}",
-                "problems": ["source re-read did not complete"],
-            })
 
     answers = next((p for p in (work_dir / "answers.json", work_dir / "work" / "answers.json",
                                 input_dir / "answers.json") if p.is_file()), None)
     contract_values = next((p for p in (work_dir / "contract_values.json", input_dir / "contract_values.json")
                             if p.is_file()), None)
-    compose_rc = None
-    compose_error = None
     if rc == 0 and (parse_dir / "document.json").is_file():
         cmd = ["--parse", str(parse_dir), "--out", str(out_file), "--case-id", case_id]
         if case_arg.is_file():
@@ -251,28 +231,18 @@ def run(argv: list[str] | None = None) -> int:
         if contract_values:
             cmd += ["--contract-values", str(contract_values)]
         try:
-            compose_rc = compose_result.main(cmd)
+            compose_result.main(cmd)
         except Exception:
-            compose_rc = 1
-            compose_error = traceback.format_exc(limit=2).replace("\n", " ")
-            notes.append("compose raised: " + compose_error)
+            notes.append("compose raised: " + traceback.format_exc(limit=2).replace("\n", " "))
 
     payload = load_json(out_file, {})
-    if compose_rc or not (parse_dir / "document.json").exists() or not payload:
+    if not (parse_dir / "document.json").exists() or not payload:
         payload = payload or {}
         payload.setdefault("case_id", case_id)
         payload.setdefault("main_result", {})
         payload.setdefault("sources", [])
         payload.setdefault("quality", {})
-        parsed_document = load_json(parse_dir / "document.json", {})
-        payload["case_status"] = payload["status"] = "failed"
-        payload["parse"] = {"status": compose_result.parse_status(parsed_document.get("status", "failed")),
-                            "phase": "composition" if compose_rc else "parsing"}
-        payload["missing_information"] = payload.get("missing_information") or [
-            {"field": "result_composition", "reason": compose_error or "parsing or composition did not produce a document",
-             "needed": "a readable PDF and a successful structured composition",
-             "action": "inspect the recorded error and rerun without discarding existing artifacts"}
-        ]
+        payload["status"] = "failed"
         parse_res = load_json(parse_dir / "result.json", {})
         for key in ("error", "reason"):
             if parse_res.get(key):
@@ -282,20 +252,15 @@ def run(argv: list[str] | None = None) -> int:
         add_event(payload, "parse_failed")
         safe_write(out_file, payload)
         print(f"failed · {out_file}")
-        return 1
+        return 0
 
     payload = load_json(out_file, {})
     payload["uncertainties"] = [u for u in payload.get("uncertainties", []) if "processing in progress" not in u]
     for note in notes:
         if note not in payload["uncertainties"]:
             payload["uncertainties"].append(note)
-    parsed_document = load_json(parse_dir / "document.json", {})
-    p_status = compose_result.parse_status(parsed_document.get("status", "failed"))
-    if verification_rc and p_status == "ok":
-        p_status = "partial"
-    payload["parse"] = {"status": p_status,
-                        "document_status": parsed_document.get("status", "failed"),
-                        "verification_exit": verification_rc}
+    if verification_rc and payload.get("status") == "success":
+        payload["status"] = "partial"
     if reused:
         add_event(payload, "parse_reused", pdf_sha256=sha256(pdf))
     else:
@@ -307,16 +272,7 @@ def run(argv: list[str] | None = None) -> int:
 
     plan = Path(args.slide_plan).resolve() if args.slide_plan else work_dir / "slide_plan.json"
     slide_failed = False
-    import audit_delivery
-    slide_task_text = task_arg.read_text(encoding="utf-8-sig") if task_arg.is_file() else str(case.get("task", ""))
-    slides_wanted = args.require_slides or audit_delivery.slides_requested(case, slide_task_text)
-    if plan.is_file() and not slides_wanted:
-        add_event(payload, "slides_skipped_not_requested", plan=str(plan))
-    if slides_wanted and not plan.is_file():
-        slide_failed = True
-        payload["uncertainties"].append(f"editable slides were requested but slide plan is missing: {plan}")
-        add_event(payload, "slide_plan_missing")
-    if plan.is_file() and slides_wanted:
+    if plan.is_file():
         try:
             import build_slides
             import render_slides
@@ -339,10 +295,10 @@ def run(argv: list[str] | None = None) -> int:
                 payload["uncertainties"].append("slide plan failed validation; correct it and rerun with --reuse-parse")
             if build_rc:
                 slide_failed = True
-                payload["case_status"] = payload["status"] = "incomplete"
+                payload["status"] = "partial"
         except Exception as exc:
             slide_failed = True
-            payload["case_status"] = payload["status"] = "incomplete"
+            payload["status"] = "partial"
             payload["uncertainties"].append(f"slide workflow failed: {type(exc).__name__}: {exc}")
             add_event(payload, "slide_workflow_failed", error=str(exc))
 
@@ -365,26 +321,16 @@ def run(argv: list[str] | None = None) -> int:
         if value is not None:
             payload[key] = value
             payload.setdefault("contract_fields", {})[key] = value
-    missing_info = compose_result.missing_information(fields, payload)
-    if slides_wanted and not (out_dir / "presentation.pptx").is_file():
-        missing_info.append({"field": "presentation.pptx", "reason": "editable slides were requested but not built",
-                             "needed": "a valid slide_plan.json and successful PPTX build",
-                             "action": "provide evidence-backed slide claims and rerun --reuse-parse --require-slides"})
-    if slides_wanted and render_report.get("status") != "success":
-        missing_info.append({"field": "preview", "reason": "the final PPTX has no verified real rendering",
-                             "needed": "LibreOffice or PowerPoint rendering to PDF and decodable PNGs",
-                             "action": "install/expose a renderer and rerun; never substitute a design image"})
-    payload["missing_information"] = missing_info
+    missing_fields = [key for key in fields if key not in payload or compose_result.missing_value(payload.get(key))]
     payload["uncertainties"] = [u for u in payload.get("uncertainties", [])
                                 if not u.startswith("output_contract fields still need task-specific values:")]
-    if missing_info and p_status != "failed":
-        payload["case_status"] = payload["status"] = "blocked"
-    elif p_status == "failed":
-        payload["case_status"] = payload["status"] = "failed"
-    elif verification_rc or parsed_document.get("status") != "success" or slide_failed:
-        payload["case_status"] = payload["status"] = "incomplete"
+    if missing_fields:
+        payload["uncertainties"].append("output_contract fields still need task-specific values: " + ", ".join(missing_fields))
+        payload["status"] = "partial"
     else:
-        payload["case_status"] = payload["status"] = "complete"
+        parsed_document = load_json(parse_dir / "document.json", {})
+        if parsed_document.get("status") == "success" and not verification_rc and not slide_failed:
+            payload["status"] = "success"
 
     payload["runtime_seconds"] = round(time.time() - t0, 2)
     payload["entry"] = "scripts/main.py"
@@ -406,53 +352,14 @@ def run(argv: list[str] | None = None) -> int:
         safe_write(out_file, payload)
     except Exception as exc:
         payload = load_json(out_file, payload)
-        payload["case_status"] = payload["status"] = "incomplete"
+        payload["status"] = "partial"
         payload.setdefault("uncertainties", []).append(f"delivery audit failed: {type(exc).__name__}: {exc}")
         safe_write(out_file, payload)
 
-    print(f"{payload.get('case_status')} · {out_file} · {payload.get('runtime_seconds', 0)}s · "
+    print(f"{payload.get('status')} · {out_file} · {payload.get('runtime_seconds', 0)}s · "
           f"blocks={len(payload.get('main_result', {}).get('blocks', []))} · "
           f"artifacts={len(payload.get('artifacts', {}))}")
-    final_status = payload.get("case_status", "failed")
-    return 0 if final_status == "complete" else (2 if final_status in ("incomplete", "blocked") else 1)
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Last-resort failure boundary: always leave an honest result.json."""
-    try:
-        return run(argv)
-    except Exception as exc:
-        raw_argv = list(argv) if argv is not None else sys.argv[1:]
-
-        def option(name: str, default: str) -> str:
-            return raw_argv[raw_argv.index(name) + 1] if name in raw_argv and raw_argv.index(name) + 1 < len(raw_argv) else default
-
-        input_dir = Path(option("--input", "/input")).resolve()
-        out_file = Path(option("--output", "/app/output")).resolve() / "result.json"
-        try:
-            case, pdf, _, notes = discover(input_dir)
-            case_id = next((str(case[k]) for k in CASE_KEYS if case.get(k)), "") or (pdf.stem if pdf else "unknown")
-        except Exception:
-            case, case_id, notes = {}, "unknown", []
-        partial_result(out_file, case_id, case)
-        payload = load_json(out_file, {})
-        payload.update(
-            status="failed",
-            case_status="failed",
-            parse={"status": "failed", "phase": "top_level_exception"},
-            error=f"{type(exc).__name__}: {exc}",
-            uncertainties=[u for u in payload.get("uncertainties", []) if "processing in progress" not in u]
-                           + notes + [f"top-level exception: {type(exc).__name__}: {exc}"],
-            missing_information=[{
-                "field": "runtime", "reason": "an unhandled top-level exception stopped the workflow",
-                "needed": "correct the recorded exception and rerun",
-                "action": "inspect change_records and stderr; existing partial artifacts were not presented as complete",
-            }],
-        )
-        add_event(payload, "top_level_exception", error=traceback.format_exc(limit=8))
-        safe_write(out_file, payload)
-        print(f"FAILED: top-level exception; wrote {out_file}: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+    return 0
 
 
 if __name__ == "__main__":

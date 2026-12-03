@@ -30,6 +30,9 @@ from pathlib import Path
 from docx import Document
 from docx.shared import Pt
 
+MISSING = "<MISSING>"
+
+
 def _add_table(doc: Document, headers: list[str], rows: list[list[str]]) -> None:
     if not headers:
         return

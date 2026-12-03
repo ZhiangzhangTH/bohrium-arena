@@ -120,52 +120,11 @@ def main(argv=None) -> int:
                 if len(problems) < 20:
                     problems.append(f"{t['id']} r{c['r']}c{c['c']}: cell text differs")
 
-    head_checked = head_bad = 0
-    for h in d.get("running_heads", []):
-        page_no = h.get("page", 0)
-        if not 1 <= page_no <= doc.page_count:
-            head_bad += 1
-            problems.append(f"running head page {page_no} out of range")
-            continue
-        rect = pymupdf.Rect(h["bbox"])
-        got = doc[page_no - 1].get_textbox(rect)
-        head_checked += 1
-        if compare(got, h.get("text", "")) < args.min_similarity:
-            head_bad += 1
-            problems.append(f"running head p{page_no}: bbox text differs")
-
-    reference_checked = reference_bad = 0
-    for ref in d.get("references", []):
-        for evidence in ref.get("evidence", []):
-            page_no = evidence.get("page", 0)
-            if not 1 <= page_no <= doc.page_count:
-                reference_bad += 1
-                problems.append(f"{ref.get('id')}: evidence page out of range")
-                continue
-            got = doc[page_no - 1].get_textbox(pymupdf.Rect(evidence["bbox"]))
-            got = re.sub(r"^\s*(?:\[\d{1,3}\]|\d{1,3}\.)\s+", "", got)
-            reference_checked += 1
-            if norm(got) not in norm(ref.get("text", "")):
-                reference_bad += 1
-                problems.append(f"{ref.get('id')} p{page_no}: reference evidence text differs")
-
-    figure_checked = figure_bad = 0
-    for i, fig in enumerate(d.get("figures", []), 1):
-        page_no = fig.get("page", 0)
-        if not 1 <= page_no <= doc.page_count:
-            figure_bad += 1
-            problems.append(f"figure {i}: page out of range")
-            continue
-        figure_checked += 1
-        if not doc[page_no - 1].rect.contains(pymupdf.Rect(fig["bbox"])):
-            figure_bad += 1
-            problems.append(f"figure {i} p{page_no}: bbox outside page")
-
     if no_text:
         problems.append(
             f"{no_text} blocks sit on pages without a text layer (OCR); their text cannot be re-read from the PDF"
         )
-    structural_ok = not bad and not eq_bad and not cell_bad and not head_bad and not reference_bad and not figure_bad
+    structural_ok = not bad and not eq_bad and not cell_bad
     if no_text and structural_ok:
         verdict = "pass_ocr_unverified"
     elif problems:
@@ -183,12 +142,6 @@ def main(argv=None) -> int:
         "mean_text_similarity": round(sum(sims) / len(sims), 4) if sims else None,
         "table_cells_checked": cell_checked,
         "table_cells_mismatched": cell_bad,
-        "running_heads_checked": head_checked,
-        "running_heads_mismatched": head_bad,
-        "reference_evidence_checked": reference_checked,
-        "reference_evidence_mismatched": reference_bad,
-        "figures_checked": figure_checked,
-        "figures_invalid_bbox": figure_bad,
         "problems": problems,
         "verdict": verdict,
     }

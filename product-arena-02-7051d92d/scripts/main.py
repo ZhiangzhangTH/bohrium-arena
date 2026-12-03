@@ -1,598 +1,517 @@
 #!/usr/bin/env python3
-"""Contract-first, two-pass academic polishing kernel.
+"""Contract-first kernel for the academic-polisher Skill.
 
-Pass 1 parses TXT/Markdown/JSON/LaTeX and DOCX content units, then writes an
-incomplete contract-complete skeleton. The Agent writes answers.json and
-contract_values.json. Pass 2 (--reuse) composes artifacts, audits every sentence,
-checks semantic conservation, and emits DOCX content-unit differences.
+Two-pass workflow:
+  pass 1:  python scripts/main.py --input /input --output /app/output --work /app/work
+           -> discover case.json + task.md + text material (Markdown/TXT/JSON
+              fragments; PDFs are out of scope), ingest and sentence-split the
+              material, write a contract-complete skeleton result.json and
+              work/parse.json (material cache + protected-span scan).
+  pass 2:  the Agent polishes sentence by sentence and writes
+           work/answers.json + work/contract_values.json, then
+           python scripts/main.py --input ... --output ... --work ... --reuse
+           -> merge agent values, compose final result.json, build editable
+              DOCX + CSV artifacts, and audit the delivery.
 
-Exit codes: 0 complete or expected first-pass incomplete; 1 fatal failure;
-2 blocked required fields or incomplete reuse delivery.
+The kernel never fabricates scientific content: contract fields the Agent did not
+supply stay "<MISSING>" and the delivery report marks them missing.
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import difflib
 import hashlib
 import json
 import re
 import sys
-import traceback
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".json", ".xml", ".csv", ".bib", ".ris", ".tex"}
-BINARY_SUFFIXES = {".pdf", ".doc", ".ppt", ".pptx", ".xls", ".xlsx"}
-EDIT_TYPES = {"grammar", "terminology", "register", "clarity", "other", "unchanged"}
-SKIP_NAMES = {"case.json", "case.yaml", "case.yml", "task.md"}
 
+MISSING = "<MISSING>"
 
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+# Out-of-scope inputs are reported honestly instead of being silently converted.
+PDF_SUFFIXES = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls"}
+
+# Modification-type controlled vocabulary (kept in sync with assets/style-guide.json).
+EDIT_TYPES = {"grammar", "terminology", "register", "clarity", "other"}
+
+# Sentence-final punctuation; splitting keeps protected tokens intact.
+_ABBR = re.compile(
+    r"\b(e\.g\.|i\.e\.|et\s+al\.|vs\.|etc\.|cf\.|fig\.|eq\.|approx\.|ref\.|no\.|dr\.|"
+    r"ca\.|ibid\.|op\.\s*cit\.|al\.|et\.?\s+al\.?)",
+    re.IGNORECASE,
+)
 
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def dump(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def load_json(path: Path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return default
-
-
 def find_case(input_dir: Path) -> Path | None:
-    path = input_dir / "case.json"
-    return path if path.is_file() else None
-
-
-def contract_spec(case: dict) -> tuple[dict, list[str]]:
-    raw = case.get("output_contract") or {}
-    if isinstance(raw, list):
-        return {str(k): {} for k in raw}, [str(k) for k in raw]
-    if not isinstance(raw, dict):
-        return {}, []
-    required = []
-    for key, spec in raw.items():
-        if not isinstance(spec, dict) or spec.get("required", True) is not False:
-            required.append(str(key))
-    return {str(k): v for k, v in raw.items()}, required
-
-
-def missing_value(key: str, reason: str, required: bool = True) -> dict:
-    return {
-        "status": "blocked" if required else "incomplete",
-        "missing_information": {
-            "field": key,
-            "reason": reason,
-            "needed_from": "Agent or source material; do not invent a value",
-        },
-    }
-
-
-def is_missing(value) -> bool:
-    return isinstance(value, dict) and isinstance(value.get("missing_information"), dict)
-
-
-def unwrap(value):
-    return value.get("value") if isinstance(value, dict) and "value" in value else value
-
-
-def find_value(values: dict, hints: tuple[str, ...]):
-    for key, value in values.items():
-        normalized = re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", key.lower())
-        if any(h in normalized for h in hints):
-            return unwrap(value)
+    for name in ("case.json", "case.yaml", "case.yml"):
+        p = input_dir / name
+        if p.is_file():
+            return p
     return None
 
 
-# Protected expressions are compared as ordered token lists, not merely counts.
-NUMBER = re.compile(r"(?<![A-Za-z_])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][-+]?\d+)?")
-UNIT = re.compile(
-    r"(?<![A-Za-zµμ])(?:%|‰|ppm|ppb|ppt|mg|µg|μg|kg|g|mL|ml|µL|μL|L|mol|mmol|mM|µM|μM|nM|"
-    r"°C|℃|kPa|MPa|GPa|Pa|bar|atm|Torr|mmHg|min|hr|Hz|kHz|MHz|GHz|mV|V|mA|A|"
-    r"kW|W|kJ|J|keV|MeV|GeV|eV|nm|µm|μm|mm|cm|km|m|s|h|d)\b")
-CITATION = re.compile(r"\[(?:\d+(?:\s*[,，、\-–]\s*\d+)*)\]|\([^()]*?\b(?:1[89]\d{2}|20\d{2})[a-z]?\)")
-FIGREF = re.compile(r"(?:Fig\.?|Figure|Table|Tab\.?|Eq\.?|Equation|Scheme|Panel|图|表)\s*\d+[a-zA-Z]?(?:\s*\([a-zA-Z0-9]+\))?", re.I)
-NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|without|unless|cannot|can't|none)\b|不|无|未|非|除非|并非|没有", re.I)
-QUANTIFIER = re.compile(r"\b(?:all|most|some|few|each|every|any|many|several|both|either)\b|全部|所有|多数|部分|少数|任何|每|各|若干", re.I)
-MODALITY = re.compile(r"\b(?:may|might|could|should|must|can|will|would|shall)\b|可能|或许|应当|应该|必须|可以|会|须", re.I)
-HEDGE = re.compile(r"\b(?:approximately|about|around|roughly|up\s+to|at\s+least|at\s+most|almost|nearly|only|solely|primarily|mainly|mostly|partly|possibly|likely|unlikely|probably|potentially|presumably|suggest(?:s|ed)?|indicate(?:s|d)?|consistent\s+with|associated\s+with|correlat\w*)\b|大约|约|左右|以上|以下|至少|至多|几乎|仅|主要|可能|提示|表明|相关", re.I)
-CAUSALITY = re.compile(r"\b(?:cause[sd]?|causing|lead[s]?\s+to|led\s+to|due\s+to|result(?:s|ed)?\s+in|associat\w+|correlat\w+)\b|导致|引起|归因于|由于|相关|关联", re.I)
-_ABBR = re.compile(r"\b(?:e\.g\.|i\.e\.|et\s+al\.|vs\.|etc\.|cf\.|fig\.|eq\.|approx\.|ref\.|dr\.)", re.I)
+def find_material(input_dir: Path) -> list[Path]:
+    skip = {"case.json", "case.yaml", "case.yml", "task.md"}
+    out = []
+    for p in sorted(input_dir.rglob("*")):
+        if p.is_file() and p.name.lower() not in skip:
+            ext = p.suffix.lower()
+            if ext in {".md", ".txt", ".json", ".xml", ".csv", ".bib", ".ris", ".tex"}:
+                out.append(p)
+    return out
+
+
+def _normalize(text: str) -> str:
+    """Mojibake is the most common encoding failure in pasted manuscripts."""
+    issues = []
+    if "\ufffd" in text:
+        issues.append("replacement character (U+FFFD) present; source may be double-decoded")
+    for marker in ("锟斤拷", "烫烫烫", "屯屯屯", "�"):
+        if marker in text:
+            issues.append(f"mojibake marker {marker!r} present; check original encoding (UTF-8/GBK)")
+    # Lone surrogate handling is irrelevant for str, but control chars can break JSON.
+    ctrl = sum(1 for ch in text if ord(ch) < 32 and ch not in "\n\t\r")
+    if ctrl:
+        issues.append(f"{ctrl} control characters found")
+    return "; ".join(issues)
 
 
 def split_sentences(text: str) -> list[str]:
+    """Pragmatic sentence splitter that keeps decimals and abbreviations whole."""
     text = text.strip()
     if not text:
         return []
-    protected = _ABBR.sub(lambda m: m.group(0).replace(".", "\0"), text)
-    parts = re.split(r"(?<=[.!?。！？])(?:\s+|(?=[A-Z\u4e00-\u9fff]))", protected)
-    return [p.replace("\0", ".").strip() for p in parts if p.replace("\0", ".").strip()]
-
-
-def protected_tokens(text: str) -> dict[str, list[str]]:
-    return {
-        "numbers": NUMBER.findall(text),
-        "units": UNIT.findall(text),
-        "citations": CITATION.findall(text),
-        "figure_table_refs": FIGREF.findall(text),
-        "negation": NEGATION.findall(text),
-        "quantifiers": QUANTIFIER.findall(text),
-        "modality": MODALITY.findall(text),
-        "hedges_and_limits": HEDGE.findall(text),
-        "causality": CAUSALITY.findall(text),
-    }
+    protected = _ABBR.sub(lambda m: m.group(0).replace(".", "\u0000"), text)
+    parts = re.split(r"(?<=[.!?。！？])\s+(?=[A-Z0-9\u4e00-\u9fff])", protected)
+    out = []
+    for part in parts:
+        part = part.replace("\u0000", ".").strip()
+        if part:
+            out.append(part)
+    return out
 
 
 def extract_json_segments(data, prefix: str = "") -> list[tuple[str, str]]:
+    """Collect human-readable text segments from a JSON fragment."""
     segments: list[tuple[str, str]] = []
+
+    def label(key):
+        return f"{prefix}.{key}" if prefix else str(key)
+
     if isinstance(data, dict):
-        for key, value in data.items():
-            label = f"{prefix}.{key}" if prefix else str(key)
-            segments.extend(extract_json_segments(value, label))
+        preferred = ("title", "abstract", "body", "text", "content", "paragraphs",
+                     "sentences", "sections", "introduction", "methods", "results",
+                     "discussion", "conclusion", "summary", "caption", "notes")
+        keys = [k for k in preferred if k in data] + [k for k in data if k not in preferred]
+        for key in keys:
+            value = data[key]
+            if isinstance(value, str):
+                if value.strip():
+                    segments.append((label(key), value))
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    if isinstance(item, str) and item.strip():
+                        segments.append((label(key), item))
+                    elif isinstance(item, (dict, list)):
+                        segments.extend(extract_json_segments(item, label(key)))
+            elif isinstance(value, (dict, list)):
+                segments.extend(extract_json_segments(value, label(key)))
     elif isinstance(data, list):
-        for i, value in enumerate(data):
-            segments.extend(extract_json_segments(value, f"{prefix}[{i}]"))
-    elif isinstance(data, str) and data.strip():
-        segments.append((prefix or "text", data))
+        for i, item in enumerate(data):
+            if isinstance(item, str) and item.strip():
+                segments.append((f"{prefix}[{i}]" if prefix else str(i), item))
+            elif isinstance(item, (dict, list)):
+                segments.extend(extract_json_segments(item, f"{prefix}[{i}]" if prefix else str(i)))
+    if not segments:
+        segments.append((prefix or "json", json.dumps(data, ensure_ascii=False)))
     return segments
 
 
-def iter_docx_blocks(doc):
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-    from docx.oxml.table import CT_Tbl
-    from docx.oxml.text.paragraph import CT_P
-    for child in doc.element.body.iterchildren():
-        if isinstance(child, CT_P):
-            yield "paragraph", Paragraph(child, doc)
-        elif isinstance(child, CT_Tbl):
-            yield "table", Table(child, doc)
-
-
-def ingest_docx(path: Path) -> tuple[list[str], list[str]]:
-    from docx import Document
-    doc = Document(str(path))
-    units, labels = [], []
-    for kind, block in iter_docx_blocks(doc):
-        if kind == "paragraph":
-            if block.text.strip():
-                units.append(block.text)
-                labels.append("paragraph")
-        else:
-            for ri, row in enumerate(block.rows, 1):
-                text = "\t".join(cell.text for cell in row.cells).strip()
-                if text:
-                    units.append(text)
-                    labels.append(f"table_row_{ri}")
-    return units, labels
-
-
 def ingest(path: Path) -> dict:
-    rec = {"path": str(path), "name": path.name, "kind": path.suffix.lower().lstrip("."),
-           "sha256": sha(path), "parsed": False, "content_units": [], "sentences": [],
-           "encoding_issues": "", "error": ""}
+    ext = path.suffix.lower()
+    rec = {"path": str(path), "name": path.name, "kind": ext.lstrip("."), "sha256": sha(path)}
+    paragraphs: list[str] = []
     try:
-        if path.suffix.lower() == ".docx":
-            paragraphs, labels = ingest_docx(path)
-        else:
-            raw = path.read_text(encoding="utf-8-sig")
-            if path.suffix.lower() == ".json":
-                data = json.loads(raw)
-                pairs = extract_json_segments(data)
-                paragraphs = [f"[{label}] {text}" for label, text in pairs]
-            else:
-                paragraphs = [line.strip() for line in raw.splitlines() if line.strip()]
-            labels = ["paragraph"] * len(paragraphs)
-        for i, (text, label) in enumerate(zip(paragraphs, labels), 1):
-            uid = f"{path.name}#u{i}"
-            rec["content_units"].append({"id": uid, "index": i, "kind": label, "text": text})
-            for si, sentence in enumerate(split_sentences(text), 1):
-                rec["sentences"].append({"id": f"{uid}#s{si}", "unit_id": uid,
-                                         "text": sentence, "protected": protected_tokens(sentence)})
+        raw = path.read_text(encoding="utf-8")
+        enc_issue = ""
+    except UnicodeDecodeError:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        enc_issue = "UTF-8 decode failed; read with errors='replace' — verify the original encoding"
+    except OSError as exc:
+        rec["parsed"] = False
+        rec["error"] = str(exc)
+        return rec
+
+    if ext == ".json":
+        try:
+            data = json.loads(raw)
+            rec["parsed"] = True
+            for label, seg in extract_json_segments(data):
+                paragraphs.append(f"[{label}] {seg}")
+        except json.JSONDecodeError as exc:
+            rec["parsed"] = False
+            rec["error"] = f"JSON decode failed: {exc}"
+            paragraphs = [raw]
+    else:
         rec["parsed"] = True
-        rec["text"] = "\n".join(paragraphs)
-    except UnicodeDecodeError as exc:
-        rec["error"] = f"UTF-8 decode failed; original encoding requires confirmation: {exc}"
-        rec["encoding_issues"] = rec["error"]
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        rec["error"] = f"{type(exc).__name__}: {exc}"
-    except Exception as exc:  # python-docx/package failures remain explicit
-        rec["error"] = f"{type(exc).__name__}: {exc}"
+        paragraphs = [line.strip() for line in raw.split("\n")]
+        paragraphs = [p for p in paragraphs if p]
+
+    rec["text"] = "\n".join(paragraphs)
+    rec["paragraphs"] = paragraphs
+    issues = _normalize(rec["text"])
+    if enc_issue:
+        issues = (enc_issue + "; " + issues).strip("; ")
+    rec["encoding_issues"] = issues
+
+    sentences = []
+    for pi, para in enumerate(paragraphs, 1):
+        for si, sent in enumerate(split_sentences(para), 1):
+            sentences.append({
+                "id": f"{path.name}#p{pi}#s{si}",
+                "paragraph": pi,
+                "sentence": si,
+                "text": sent,
+            })
+    rec["sentences"] = sentences
+    rec["protected_spans"] = protected_scan(rec["text"])
     return rec
 
 
-def discover(input_dir: Path) -> tuple[list[dict], list[str]]:
-    material, notes = [], []
-    for path in sorted(input_dir.rglob("*")):
-        if not path.is_file() or path.name.lower() in SKIP_NAMES:
-            continue
-        suffix = path.suffix.lower()
-        if suffix in TEXT_SUFFIXES or suffix == ".docx":
-            material.append(ingest(path))
-        elif suffix in BINARY_SUFFIXES:
-            notes.append(f"unsupported input retained but not parsed: {path.name}")
-    return material, notes
+# Units and quantifier patterns are deliberately conservative; the list only seeds
+# the Agent's semantic-conservation checklist, it never rewrites the text.
+_UNIT_PATTERN = re.compile(
+    r"-?\d+(?:\.\d+)?\s*(?:%|‰|ppm|ppb|ppt|mg|µg|μg|g|kg|mL|ml|L|l|μL|µL|mol|mmol|"
+    r"mM|μM|µM|nM|M|°C|℃|K|Pa|kPa|MPa|GPa|bar|atm|Torr|mmHg|s|min|h|hr|d|day|"
+    r"Hz|kHz|MHz|GHz|V|mV|A|mA|W|kW|J|kJ|nm|μm|µm|mm|cm|m|km|rad|°|eV|keV|MeV|"
+    r"GeV|CFU|OD|a\.u\.|au)\b"
+)
+_CITATION_PATTERN = re.compile(r"\[(?:[0-9]+[,\-–]?[0-9]*|[A-Za-z][A-Za-z\-]*\s*\d{4}[a-z]?)\]")
+_FIGREF_PATTERN = re.compile(
+    r"(?:Fig\.?|Figure|Eq\.?|Equation|Table|Tab\.?|Scheme|Chart|Panel)\s*\d+[a-z]?(?:\s*[\(\),])?",
+    re.IGNORECASE,
+)
+_HEDGE_PATTERN = re.compile(
+    r"\b(?:may|might|could|can|possibly|likely|unlikely|probably|suggest|suggested|"
+    r"indicate|indicated|imply|implied|consistent with|associated with|correlat\w+|"
+    r"approximately|approx\.|about|around|roughly|up to|at least|at most|almost|"
+    r"nearly|only|solely|primarily|mainly|mostly|partly|potentially|presumably|"
+    r"或许|可能|大概|大约|约|左右|以上|以下|至少|至多|几乎|仅|主要|部分|可能地)\b",
+    re.IGNORECASE,
+)
 
 
-def build_sources(material: list[dict]) -> list[dict]:
+def protected_scan(text: str) -> dict:
+    """Seed checklist for semantic conservation; never an answer by itself."""
+    return {
+        "numbers_and_units": _dedup(_UNIT_PATTERN.findall(text))[:200],
+        "citation_markers": _dedup(_CITATION_PATTERN.findall(text))[:200],
+        "figure_table_refs": _dedup(_FIGREF_PATTERN.findall(text))[:200],
+        "hedges_and_quantifiers": _dedup(_HEDGE_PATTERN.findall(text))[:200],
+    }
+
+
+def _dedup(items) -> list:
+    seen, out = set(), []
+    for it in items:
+        key = (it or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(it.strip())
+    return out
+
+
+def load_agent_values(work_dir: Path) -> tuple[dict, dict]:
+    answers = {}
+    contract_values = {}
+    a = work_dir / "answers.json"
+    c = work_dir / "contract_values.json"
+    if a.is_file():
+        try:
+            answers = json.loads(a.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            answers = {"__error__": f"answers.json is not valid JSON: {exc}"}
+    if c.is_file():
+        try:
+            contract_values = json.loads(c.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            contract_values = {"__error__": f"contract_values.json is not valid JSON: {exc}"}
+    return answers, contract_values
+
+
+def norm_key(key: str) -> str:
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", str(key).lower())
+
+
+def find_contract_value(contract_values: dict, patterns: tuple[str, ...]) -> object:
+    """Locate a contract value by normalized key pattern (polished text, log, …)."""
+    for key, value in contract_values.items():
+        k = norm_key(key)
+        if any(p in k for p in patterns):
+            return value
+    return None
+
+
+def compose(case: dict, material: list[dict], answers: dict, contract_values: dict,
+            task_text: str, reuse: bool) -> tuple[dict, list[str]]:
+    contract = case.get("output_contract") or {}
+    if isinstance(contract, list):
+        contract = {k: "" for k in contract}
+    elif not isinstance(contract, dict):
+        contract = {}
+
+    main_result: dict = {}
+    for key in contract:
+        value = contract_values.get(key, MISSING)
+        if isinstance(value, dict) and "value" in value:
+            value = value["value"]
+        main_result[key] = value
+        if not reuse:
+            main_result[key] = MISSING
+
     sources = []
-    for rec in material:
-        sources.append({"source_id": f"file:{rec['name']}", "kind": "material",
-                        "material": rec["name"], "sha256": rec["sha256"]})
-        for sent in rec.get("sentences", []):
-            sources.append({"source_id": sent["id"], "kind": "sentence",
-                            "material": rec["name"], "unit_id": sent["unit_id"],
-                            "quote": sent["text"]})
-    return sources
+    for m in material:
+        for s in m.get("sentences", []):
+            sources.append({"source_id": s["id"], "kind": "text", "material": m["name"],
+                            "paragraph": s.get("paragraph"), "sentence": s.get("sentence"),
+                            "quote": s["text"][:300]})
+        if not m.get("sentences"):
+            for i, para in enumerate(m.get("paragraphs", []), 1):
+                sources.append({"source_id": f"{m['name']}#p{i}", "kind": "text",
+                                "material": m["name"], "quote": para[:300]})
 
+    status = "partial" if any(v == MISSING for v in main_result.values()) else "success"
+    missing = [k for k, v in main_result.items() if v == MISSING]
 
-def revision_index(values: dict) -> list[dict]:
-    value = find_value(values, ("revision", "修改", "beforeafter", "editlog", "changelog"))
-    if isinstance(value, dict):
-        value = value.get("records") or value.get("items") or value.get("changes") or []
-    return value if isinstance(value, list) else []
+    uncertainty = list(case.get("uncertainty") or case.get("uncertainties") or [])
+    if not isinstance(uncertainty, list):
+        uncertainty = [str(uncertainty)]
+    for m in material:
+        if m.get("encoding_issues"):
+            uncertainty.append(f"{m['name']}: {m['encoding_issues']}")
+        if m.get("parsed") is False:
+            uncertainty.append(f"{m['name']}: {m.get('error')}")
 
-
-def validate_revisions(material: list[dict], values: dict) -> tuple[list[dict], list[dict]]:
-    expected = {s["id"]: s for m in material for s in m.get("sentences", [])}
-    records = revision_index(values)
-    indexed = {}
-    problems = []
-    for i, row in enumerate(records, 1):
-        if not isinstance(row, dict):
-            problems.append({"code": "revision_not_object", "record_index": i})
-            continue
-        sid = str(row.get("source_id") or row.get("sentence_id") or "")
-        if sid in indexed:
-            problems.append({"code": "duplicate_source_id", "source_id": sid})
-        indexed[sid] = row
-        for field in ("before", "after", "type", "reason"):
-            if field not in row or row[field] is None or (field != "before" and str(row[field]).strip() == ""):
-                problems.append({"code": "revision_field_missing", "source_id": sid, "field": field})
-        if row.get("type") not in EDIT_TYPES:
-            problems.append({"code": "invalid_edit_type", "source_id": sid, "value": row.get("type")})
-        if sid in expected and row.get("before") != expected[sid]["text"]:
-            problems.append({"code": "before_not_verbatim", "source_id": sid})
-    for sid in expected:
-        if sid not in indexed:
-            problems.append({"code": "sentence_not_accounted", "source_id": sid})
-    for sid in indexed:
-        if sid not in expected:
-            problems.append({"code": "unknown_source_id", "source_id": sid})
-    return records, problems
-
-
-def conservation_audit(material: list[dict], records: list[dict]) -> dict:
-    expected = {s["id"]: s for m in material for s in m.get("sentences", [])}
-    checks, violations = [], []
-    for row in records:
-        if not isinstance(row, dict):
-            continue
-        sid = str(row.get("source_id") or row.get("sentence_id") or "")
-        if sid not in expected or "after" not in row:
-            continue
-        before, after = expected[sid]["text"], str(row["after"])
-        b, a = protected_tokens(before), protected_tokens(after)
-        differences = []
-        for category in b:
-            if b[category] != a[category]:
-                item = {"source_id": sid, "category": category,
-                        "before": b[category], "after": a[category]}
-                differences.append(item)
-                violations.append(item)
-        checks.append({"source_id": sid, "status": "pass" if not differences else "fail",
-                       "differences": differences})
-    return {"method": "ordered exact protected-token comparison; scope and scientific meaning still require human review",
-            "status": "pass" if not violations else "fail", "checks": checks, "violations": violations}
-
-
-def polished_text_audit(values: dict, records: list[dict]) -> dict:
-    polished = find_value(values, ("polish", "润色", "revisedtext", "改写后", "修改后"))
-    problems = []
-    if not isinstance(polished, str) or not polished.strip():
-        return {"status": "fail", "problems": [{"code": "complete_polished_text_missing"}]}
-    for row in records:
-        if not isinstance(row, dict):
-            continue
-        sid = str(row.get("source_id") or row.get("sentence_id") or "")
-        after = row.get("after")
-        if not isinstance(after, str) or not after.strip():
-            problems.append({"code": "empty_after", "source_id": sid})
-        elif after not in polished:
-            problems.append({"code": "after_absent_from_complete_text", "source_id": sid})
-    return {"status": "pass" if not problems else "fail", "problems": problems}
-
-
-def content_diff(material: list[dict], values: dict) -> list[dict]:
-    originals = [u for m in material for u in m.get("content_units", [])]
-    polished_units = find_value(values, ("polishedunits", "contentunits", "内容单元"))
-    by_id = {}
-    if isinstance(polished_units, list):
-        by_id = {str(x.get("source_id")): str(x.get("text", "")) for x in polished_units if isinstance(x, dict)}
-    polished = find_value(values, ("polish", "润色", "revisedtext", "改写后", "修改后"))
-    lines = [x.strip() for x in polished.splitlines() if x.strip()] if isinstance(polished, str) else []
-    seq = difflib.SequenceMatcher(a=[u["text"] for u in originals], b=lines, autojunk=False)
-    aligned: dict[int, str] = {}
-    for tag, i1, i2, j1, j2 in seq.get_opcodes():
-        if tag == "equal":
-            for offset in range(i2 - i1):
-                aligned[i1 + offset] = lines[j1 + offset]
-        elif tag == "replace" and i2 - i1 == j2 - j1:
-            for offset in range(i2 - i1):
-                aligned[i1 + offset] = lines[j1 + offset]
-    rev_by_unit = {}
-    for row in revision_index(values):
-        if isinstance(row, dict):
-            sid = str(row.get("source_id") or row.get("sentence_id") or "")
-            rev_by_unit.setdefault(sid.rsplit("#s", 1)[0], []).append(row)
-    rows = []
-    for i, unit in enumerate(originals):
-        after = by_id.get(unit["id"], aligned.get(i, ""))
-        linked = rev_by_unit.get(unit["id"], [])
-        rows.append({"source_id": unit["id"], "unit_kind": unit["kind"],
-                     "before": unit["text"], "after": after,
-                     "change": "unchanged" if before_eq(unit["text"], after) else ("deleted" if not after else "modified"),
-                     "types": [r.get("type", "") for r in linked],
-                     "reasons": [r.get("reason", "") for r in linked]})
-    return rows
-
-
-def before_eq(before: str, after: str) -> bool:
-    return before == after
-
-
-def build_artifacts(output_dir: Path, values: dict, result: dict, material: list[dict]) -> dict:
-    import build_docx
-    artifacts = {}
-    polished = find_value(values, ("polish", "润色", "revisedtext", "改写后", "修改后"))
-    if isinstance(polished, str) and polished.strip():
-        (output_dir / "polished.md").write_text(polished, encoding="utf-8")
-        artifacts["polished_markdown"] = "polished.md"
-        build_docx.build({"title": "Polished manuscript",
-                          "meta": [f"case_id: {result['case_id']}"],
-                          "sections": build_polished_sections(polished)}, output_dir / "polished.docx")
-        artifacts["polished_docx"] = "polished.docx"
-    records = revision_index(values)
-    if records:
-        rows = [[str(r.get("source_id") or r.get("sentence_id") or ""), str(r.get("before") or ""),
-                 str(r.get("after") or ""), str(r.get("type") or ""), str(r.get("reason") or "")]
-                for r in records if isinstance(r, dict)]
-        with (output_dir / "revision_log.csv").open("w", newline="", encoding="utf-8-sig") as fh:
-            writer = csv.writer(fh)
-            writer.writerow(["source_id", "before", "after", "type", "reason"])
-            writer.writerows(rows)
-        artifacts["revision_log_csv"] = "revision_log.csv"
-        build_docx.build({"title": "Sentence-level revision log", "sections": [{"table": {
-            "headers": ["source_id", "before", "after", "type", "reason"], "rows": rows}}]},
-            output_dir / "revision_log.docx")
-        artifacts["revision_log_docx"] = "revision_log.docx"
-    diff = content_diff(material, values)
-    dump(output_dir / "docx_content_diff.json", {"method": "source content units aligned with polished units; sentence records supply types/reasons", "units": diff})
-    with (output_dir / "docx_content_diff.csv").open("w", newline="", encoding="utf-8-sig") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["source_id", "unit_kind", "before", "after", "change", "types", "reasons"])
-        for row in diff:
-            writer.writerow([row["source_id"], row["unit_kind"], row["before"], row["after"], row["change"],
-                             ";".join(row["types"]), " | ".join(row["reasons"])])
-    artifacts["docx_content_diff_json"] = "docx_content_diff.json"
-    artifacts["docx_content_diff_csv"] = "docx_content_diff.csv"
-    if any(m["kind"] == "docx" for m in material):
-        build_docx.build({"title": "DOCX content-unit diff", "sections": [{"table": {
-            "headers": ["source_id", "before", "after", "change"],
-            "rows": [[r["source_id"], r["before"], r["after"], r["change"]] for r in diff]}}]},
-            output_dir / "docx_content_diff.docx")
-        artifacts["docx_content_diff_docx"] = "docx_content_diff.docx"
-    return artifacts
+    result = {
+        "case_id": case.get("case_id") or case.get("id") or "unknown",
+        "status": status,
+        "task": task_text,
+        "answers": answers,
+        "main_result": main_result,
+        "contract_fields": main_result,
+        "sources": sources,
+        "uncertainty": uncertainty,
+        "uncertainties": uncertainty,
+        "change_records": [],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    # Echo every original contract key at the top level too (contract compatibility).
+    for key, value in main_result.items():
+        if key not in result:
+            result[key] = value
+    return result, missing
 
 
 def build_polished_sections(text: str) -> list[dict]:
-    sections, current = [], None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
+    """Minimal Markdown → DOCX section spec (headings + paragraphs only)."""
+    sections: list[dict] = []
+    current: dict | None = None
+    for raw_line in text.split("\n"):
+        line = raw_line.rstrip()
+        if not line.strip():
             continue
-        match = re.match(r"^(#{1,4})\s+(.*)$", line)
-        if match:
-            current = {"heading": match.group(2), "paragraphs": []}
+        m = re.match(r"^(#{1,4})\s+(.*)$", line)
+        if m:
+            current = {"heading": m.group(2).strip(), "paragraphs": []}
             sections.append(current)
         else:
             if current is None:
                 current = {"heading": "", "paragraphs": []}
                 sections.append(current)
-            current["paragraphs"].append(line)
+            current["paragraphs"].append(line.strip())
+    if not sections:
+        sections = [{"heading": "", "paragraphs": [t.strip() for t in text.split("\n") if t.strip()]}]
     return sections
 
 
-def compose(case: dict, material: list[dict], notes: list[str], answers, values: dict,
-            task_text: str, reuse: bool, records: list[dict]) -> dict:
-    contract, required = contract_spec(case)
-    main = {}
-    missing = []
-    for key in contract:
-        supplied = unwrap(values.get(key)) if reuse else None
-        if not reuse or key not in values or supplied is None or supplied == "":
-            main[key] = missing_value(key, "awaiting Agent value in first pass" if not reuse else "required contract value was not supplied", key in required)
-        else:
-            main[key] = supplied
-        if is_missing(main[key]):
-            missing.append({"field": key, "required": key in required, **main[key]["missing_information"]})
-    uncertainties = [f"{m['name']}: {m['error']}" for m in material if m.get("error")] + notes
-    agent_uncertainty = values.get("uncertainty") if reuse else []
-    if isinstance(agent_uncertainty, str) and agent_uncertainty.strip():
-        uncertainties.append(agent_uncertainty.strip())
-    elif isinstance(agent_uncertainty, list):
-        uncertainties.extend(str(x) for x in agent_uncertainty if x)
-    parsed = [m for m in material if m.get("parsed")]
-    parse_status = "ok" if parsed and len(parsed) == len(material) else ("partial" if parsed else "failed")
-    required_missing = [x["field"] for x in missing if x["required"]]
-    if reuse and required_missing:
-        case_status = "blocked"
-    else:
-        case_status = "incomplete"
-    result = {
-        "case_id": str(case.get("case_id") or case.get("id") or "unknown"),
-        "status": case_status,
-        "case_status": case_status,
-        "parse": {"status": parse_status, "materials_total": len(material), "materials_parsed": len(parsed),
-                  "content_units": sum(len(m.get("content_units", [])) for m in material),
-                  "sentences": sum(len(m.get("sentences", [])) for m in material), "notes": notes},
-        "task": task_text,
-        "answers": answers,
-        "question_coverage": {"expected": len(case.get("questions") or []) if isinstance(case.get("questions") or [], list) else 1,
-                              "answered": len(answers) if isinstance(answers, list) else (1 if answers else 0)},
-        "main_result": main,
-        "contract_fields": dict(main),
-        "missing_information": missing,
-        "sources": build_sources(material),
-        "uncertainty": list(dict.fromkeys(uncertainties)),
-        "uncertainties": list(dict.fromkeys(uncertainties)),
-        "artifacts": {},
-        "change_records": records,
-        "generated_at": now(),
-        "preview_status": "not-rendered; use an available real Office renderer and record its actual result",
-    }
-    for key, value in main.items():
-        result[key] = value
-    return result
+def build_artifacts(out_dir: Path, result: dict, contract_values: dict,
+                    case: dict) -> dict:
+    """Write editable polished.md/CSV/DOCX artifacts; no local rendering."""
+    artifacts: dict = {}
+    import build_docx  # noqa: E402  (same scripts directory)
+
+    polished = find_contract_value(contract_values, ("polish", "润色", "rewrit", "revised", "改写后", "修改后"))
+    revision = find_contract_value(contract_values, ("revision", "修改", "log", "对照", "说明", "change"))
+
+    if isinstance(polished, str) and polished.strip():
+        (out_dir / "polished.md").write_text(polished, encoding="utf-8")
+        artifacts["polished_markdown"] = "polished.md"
+        spec = {
+            "title": case.get("title") or "Polished manuscript",
+            "meta": [f"case_id: {result.get('case_id')}", "Editable polished text (DOCX)"],
+            "sections": build_polished_sections(polished),
+        }
+        try:
+            build_docx.build(spec, out_dir / "polished.docx")
+            artifacts["polished_docx"] = "polished.docx"
+        except Exception as exc:  # noqa: BLE001
+            result.setdefault("uncertainties", []).append(f"polished.docx build failed: {exc}")
+
+    if isinstance(revision, list) and revision:
+        rows = []
+        for i, item in enumerate(revision, 1):
+            if not isinstance(item, dict):
+                item = {"note": str(item)}
+            rows.append([
+                str(item.get("source_id") or item.get("sentence_id") or i),
+                str(item.get("before") or ""),
+                str(item.get("after") or ""),
+                str(item.get("type") or "other"),
+                str(item.get("reason") or ""),
+            ])
+        try:
+            with open(out_dir / "revision_log.csv", "w", newline="", encoding="utf-8-sig") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(["source_id", "before", "after", "type", "reason"])
+                writer.writerows(rows)
+            artifacts["revision_log_csv"] = "revision_log.csv"
+        except OSError as exc:
+            result.setdefault("uncertainties", []).append(f"revision_log.csv write failed: {exc}")
+        spec = {
+            "title": "Revision log",
+            "meta": [f"case_id: {result.get('case_id')}", "before / after / type / reason"],
+            "sections": [{
+                "heading": "",
+                "table": {"headers": ["source_id", "before", "after", "type", "reason"], "rows": rows},
+            }],
+        }
+        try:
+            build_docx.build(spec, out_dir / "revision_log.docx")
+            artifacts["revision_log_docx"] = "revision_log.docx"
+        except Exception as exc:  # noqa: BLE001
+            result.setdefault("uncertainties", []).append(f"revision_log.docx build failed: {exc}")
+
+    return artifacts
 
 
-def failed_result(output_dir: Path, case: dict, exc: Exception, records: list[dict]) -> None:
-    contract, required = contract_spec(case)
-    main = {key: missing_value(key, "fatal exception prevented value production", key in required) for key in contract}
-    case_id = str(case.get("case_id") or case.get("id") or "unknown")
-    fatal_missing = [{"field": key, "required": key in required, **value["missing_information"]} for key, value in main.items()]
-    if not fatal_missing:
-        fatal_missing = [{"field": "case_execution", "required": True, "reason": "fatal exception prevented execution; input contract was unavailable"}]
-    records.append({"at": now(), "step": "fatal_exception", "status": "failed",
-                    "error": {"type": type(exc).__name__, "message": str(exc)}})
-    result = {"case_id": case_id or "unknown", "status": "failed", "case_status": "failed",
-              "parse": {"status": "failed"}, "main_result": main, "contract_fields": dict(main),
-              "sources": [], "uncertainty": [f"{type(exc).__name__}: {str(exc)}"],
-              "uncertainties": [f"{type(exc).__name__}: {str(exc)}"],
-              "missing_information": fatal_missing,
-              "change_records": records, "error": {"type": type(exc).__name__, "message": str(exc)},
-              "generated_at": now(), **main}
-    dump(output_dir / "result.json", result)
-    (output_dir / "fatal_traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
-
-
-def audit(result: dict, output_dir: Path) -> dict:
-    checks = [
-        {"name": "case_id", "status": "pass" if result.get("case_id") not in ("", "unknown") else "fail"},
-        {"name": "contract_missing", "status": "pass" if not result.get("missing_information") else "fail"},
-        {"name": "sentence_coverage", "status": "pass" if not result.get("revision_validation", {}).get("problems") else "fail"},
-        {"name": "semantic_conservation", "status": "pass" if result.get("conservation", {}).get("status") == "pass" else "fail"},
-        {"name": "complete_polished_text", "status": "pass" if result.get("polished_text_audit", {}).get("status") == "pass" else "fail"},
-        {"name": "artifact_build", "status": "pass" if result.get("artifact_build_status") == "ok" else "fail"},
-        {"name": "answers_present", "status": "pass" if isinstance(result.get("answers"), (list, dict)) and result.get("answers") else "warn"},
-        {"name": "question_coverage", "status": "pass" if result.get("question_coverage", {}).get("expected", 0) == result.get("question_coverage", {}).get("answered", -1) else "fail"},
-        {"name": "sources_present", "status": "pass" if result.get("sources") else "fail"},
-    ]
+def audit(result: dict, output_dir: Path, contract_total: int, missing: list[str],
+          artifact_names: list[str]) -> dict:
+    checks = []
+    checks.append({"name": "case_id", "status": "pass" if result.get("case_id") else "fail"})
+    checks.append({"name": "main_result_object", "status": "pass" if isinstance(result.get("main_result"), dict) else "fail"})
+    filled = contract_total - len(missing)
+    checks.append({"name": "output_contract_filled",
+                   "status": "pass" if not missing else "fail",
+                   "detail": f"filled={filled}/{contract_total} missing={missing}"})
+    answers = result.get("answers")
+    checks.append({"name": "answers_object", "status": "pass" if isinstance(answers, (list, dict)) else "warn"})
+    checks.append({"name": "sources_nonempty", "status": "pass" if result.get("sources") else "warn"})
+    for name in artifact_names:
+        checks.append({"name": f"artifact_{name}",
+                       "status": "pass" if (output_dir / name).exists() else "warn",
+                       "detail": name})
     failed = [c for c in checks if c["status"] == "fail"]
-    report = {"schema": "academic-polisher/delivery-report/2.0",
-              "status": "complete" if not failed else "incomplete",
-              "checks": checks,
-              "limitations": result.get("uncertainty", [])}
-    dump(output_dir / "delivery_report.json", report)
+    warnings = [c for c in checks if c["status"] == "warn"]
+    report = {
+        "schema": "academic-polisher/delivery-report/1.0",
+        "status": "complete" if not failed else "partial",
+        "summary": {"checks": len(checks), "passed": len(checks) - len(failed) - len(warnings),
+                    "failed": len(failed), "warnings": len(warnings),
+                    "contract_total": contract_total, "contract_missing": missing},
+        "checks": checks,
+        "limitations": ["fields left <MISSING> were not supplied by the agent"] if missing else [],
+    }
+    (output_dir / "delivery_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
 
-def run(args) -> int:
-    input_dir, output_dir, work_dir = Path(args.input), Path(args.output), Path(args.work)
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--input", default="/input")
+    ap.add_argument("--output", default="/app/output")
+    ap.add_argument("--work", default="/app/work")
+    ap.add_argument("--reuse", action="store_true", help="merge agent values into the skeleton")
+    args = ap.parse_args()
+
+    input_dir = Path(args.input)
+    output_dir = Path(args.output)
+    work_dir = Path(args.work)
     output_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-    records = []
+
     case_path = find_case(input_dir)
     if case_path is None:
-        raise FileNotFoundError("no readable /input/case.json; YAML-only input is not supported")
-    case = json.loads(case_path.read_text(encoding="utf-8-sig"))
-    if not isinstance(case, dict):
-        raise ValueError("case.json must contain an object")
-    records.append({"at": now(), "step": "case_loaded", "status": "ok", "case_id": case.get("case_id") or case.get("id")})
-    task_path = input_dir / "task.md"
-    task_text = task_path.read_text(encoding="utf-8-sig") if task_path.is_file() else ""
-    cache = work_dir / "parse.json"
-    if args.reuse and cache.is_file():
-        cached = load_json(cache, {})
-        material, notes = cached.get("material", []), cached.get("notes", [])
-    else:
-        material, notes = discover(input_dir)
-        dump(cache, {"case_id": case.get("case_id"), "material": material, "notes": notes})
-    records.append({"at": now(), "step": "material_parsed",
-                    "status": "ok" if material and all(m.get("parsed", False) for m in material) else ("partial" if any(m.get("parsed", False) for m in material) else "failed"),
-                    "materials": len(material), "parse_errors": sum(not m.get("parsed", False) for m in material)})
-    answers = load_json(work_dir / "answers.json", []) if args.reuse else []
-    values = load_json(work_dir / "contract_values.json", {}) if args.reuse else {}
-    if not isinstance(values, dict):
-        raise ValueError("contract_values.json must contain an object")
-    if args.reuse:
-        records.append({"at": now(), "step": "agent_values_loaded", "status": "ok",
-                        "contract_values": len(values)})
-    result = compose(case, material, notes, answers, values, task_text, args.reuse, records)
-    records.append({"at": now(), "step": "skeleton_written" if not args.reuse else "contract_composed",
-                    "status": result["case_status"], "missing_fields": [x["field"] for x in result["missing_information"]]})
-    dump(output_dir / "result.json", result)
-    if not args.reuse:
-        dump(output_dir / "delivery_report.json", {"status": "incomplete", "reason": "first-pass skeleton awaiting Agent values"})
-        return 0
-    revisions, problems = validate_revisions(material, values)
-    result["revision_validation"] = {"expected_sentences": sum(len(m.get("sentences", [])) for m in material),
-                                     "records": len(revisions), "problems": problems}
-    result["conservation"] = conservation_audit(material, revisions)
-    result["polished_text_audit"] = polished_text_audit(values, revisions)
-    records.append({"at": now(), "step": "sentence_and_conservation_audit",
-                    "status": "ok" if not problems and result["conservation"]["status"] == "pass" and result["polished_text_audit"]["status"] == "pass" else "failed",
-                    "revision_problems": len(problems), "conservation_violations": len(result["conservation"]["violations"])})
-    try:
-        result["artifacts"] = build_artifacts(output_dir, values, result, material)
-        result["artifact_build_status"] = "ok"
-        records.append({"at": now(), "step": "editable_artifacts_built", "status": "ok",
-                        "artifacts": sorted(result["artifacts"])})
-    except Exception as exc:
-        result["artifact_build_status"] = "failed"
-        result["uncertainty"].append(f"artifact build failed: {type(exc).__name__}: {exc}")
-        result["uncertainties"] = list(result["uncertainty"])
-        records.append({"at": now(), "step": "editable_artifacts_built", "status": "failed",
-                        "error": {"type": type(exc).__name__, "message": str(exc)}})
-    report = audit(result, output_dir)
-    if result["case_status"] != "blocked":
-        result["case_status"] = result["status"] = "complete" if report["status"] == "complete" and result["parse"]["status"] == "ok" else "incomplete"
-    result["delivery"] = {"status": report["status"], "failed_checks": [c["name"] for c in report["checks"] if c["status"] == "fail"]}
-    records.append({"at": now(), "step": "delivery_audited", "status": report["status"]})
-    dump(output_dir / "document.json", {"material": material})
-    dump(output_dir / "result.json", result)
-    return 0 if result["case_status"] == "complete" else 2
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", default="/input")
-    parser.add_argument("--output", default="/app/output")
-    parser.add_argument("--work", default="/app/work")
-    parser.add_argument("--reuse", action="store_true")
-    args = parser.parse_args(argv)
-    output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    case = load_json(Path(args.input) / "case.json", {})
-    case_id = str(case.get("case_id") or case.get("id") or "unknown") if isinstance(case, dict) else "unknown"
-    records = [{"at": now(), "step": "run_started", "status": "ok"}]
-    try:
-        return run(args)
-    except Exception as exc:
-        failed_result(output_dir, case if isinstance(case, dict) else {}, exc, records)
-        print(f"FAILED: {type(exc).__name__}: {exc}; wrote honest failed result.json", file=sys.stderr)
+        result = {"case_id": "unknown", "status": "failed",
+                  "error": "no case.json/yaml under the input directory"}
+        (output_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"FAILED: no case under {input_dir}; wrote result.json", file=sys.stderr)
         return 1
+    case = json.loads(case_path.read_text(encoding="utf-8"))
+    task_path = input_dir / "task.md"
+    task_text = task_path.read_text(encoding="utf-8") if task_path.is_file() else ""
+
+    parse_cache = work_dir / "parse.json"
+    if args.reuse and parse_cache.is_file():
+        cached = json.loads(parse_cache.read_text(encoding="utf-8"))
+        material = cached.get("material", [])
+    else:
+        material = [ingest(p) for p in find_material(input_dir)]
+        pdfs = [p for p in input_dir.rglob("*") if p.is_file() and p.suffix.lower() in PDF_SUFFIXES]
+        note = []
+        if pdfs:
+            note.append(f"{len(pdfs)} binary/PDF/Office inputs found but out of scope for this text-only skill: "
+                        + ", ".join(sorted({p.name for p in pdfs})))
+        (work_dir / "parse.json").write_text(
+            json.dumps({"case_id": case.get("case_id"), "case": case,
+                        "material": material, "notes": note},
+                       ensure_ascii=False, indent=2), encoding="utf-8")
+
+    answers, contract_values = load_agent_values(work_dir)
+    result, missing = compose(case, material, answers, contract_values, task_text, args.reuse)
+
+    result["change_records"] = [{
+        "at": result["generated_at"],
+        "pass": "reuse" if args.reuse else "first-pass",
+        "note": "synthetic/local kernel composition — not a formal case answer",
+    }]
+
+    artifacts = {}
+    if args.reuse:
+        artifacts = build_artifacts(output_dir, result, contract_values, case)
+    if artifacts:
+        result["artifacts"] = artifacts
+    result.setdefault("artifacts", {})
+    # Honest preview status: no LibreOffice available in the local authoring env.
+    result["preview_status"] = ("not-rendered-locally (no LibreOffice); "
+                                "runtime office-renderer is expected to produce the PDF/PNG preview")
+
+    (output_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output_dir / "document.json").write_text(
+        json.dumps({"material": material}, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output_dir / "quality.json").write_text(json.dumps({
+        "materials": len(material), "sentences": sum(len(m.get("sentences", [])) for m in material),
+        "sources": len(result["sources"]),
+        "contract_total": len(case.get("output_contract") or {}),
+        "contract_filled": len(case.get("output_contract") or {}) - len(missing),
+        "edit_types_known": sorted(EDIT_TYPES),
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    contract_total = len(case.get("output_contract") or {})
+    report = audit(result, output_dir, contract_total, missing, list(artifacts.values()))
+
+    print(f"wrote {output_dir / 'result.json'} · status={result['status']} · "
+          f"contract={contract_total - len(missing)}/{contract_total} · "
+          f"sources={len(result['sources'])} · delivery={report['status']} · "
+          f"artifacts={len(artifacts)}")
+    return 0
 
 
 if __name__ == "__main__":

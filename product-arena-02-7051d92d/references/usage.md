@@ -1,43 +1,72 @@
 # academic-polisher 使用说明
 
-## 1. 输入与触发
+## 1. 用途与触发条件
 
-用于用户明确要求学术润色、校对或表达优化时。输入为 `/input/case.json`、`task.md` 及 Markdown/TXT/JSON/LaTeX/DOCX 材料。DOCX 按文档顺序提取段落与表格行，生成内容单元 `source_id`。PDF、旧版 Office 和图片只记录为未支持，不猜内容。纯问答、翻译或参考文献整理不得触发擅自改写。
+把学术稿件文本片段（Markdown / TXT / JSON 文本，**不是 PDF**）润色为符合学术语域、术语一致、语义不漂移的版本，并输出逐句修改说明（before / after / type / reason）。
 
-## 2. 两遍调用
+- **应该使用**：任务要求“润色 / 语言润色 / 改写 / 校对 / 提高学术表达”，且输入是可直接读取的文本片段。
+- **不应使用**：纯内容问答、文献检索、翻译任务、参考文献格式转换、PDF 解析、生成/合并 PDF、数据造假或结论重写。
+- **不应擅自改写**：任务没有要求润色时，只回答问题，不重写用户文本；用户明确要求“保留原意 / 最小修改”时不得整段重写。
 
-```bash
-python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work
-```
+## 2. 调用步骤
 
-读取 `work/parse.json`，逐句完成全文最小编辑。每句都写 `source_id/before/after/type/reason`；未改句用 `unchanged`。建立术语与缩写表，回读否定、量词、情态、因果/相关、限定强度、数字单位、引用编号和图表指向。然后写：
+平台安装位置：`/skills/weekly-skill`。所有运行产物写入 `/app/output`，中间文件写入 `/app/work`。
 
-- `work/contract_values.json`：实际 `output_contract` 的全部键；典型值为 `polished_text`、`revision_log`、`terminology_consistency`、`unchanged_flags`。
-- `work/answers.json`：全部问题的直接答案、原文 `quote/source_id` 与不确定性。
-- 可选 `polished_units`：`[{source_id,text}]`，用于复杂 DOCX 内容单元的显式对齐。
+1. 第一遍（骨架 + 材料缓存）：
 
-```bash
-python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
-```
+   ```bash
+   python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work
+   ```
 
-## 3. 输出与状态
+2. 阅读 `/app/work/parse.json` 与 `/app/output/result.json`，逐句润色，写：
+   - `/app/work/contract_values.json`（按当前 `output_contract` 键填值）
+   - `/app/work/answers.json`（按当前 `questions` 逐条回答，带证据）
 
-`result.json` 在根级、`main_result` 和 `contract_fields` 镜像全部契约键，并含 `case_id/status/case_status/parse/sources/uncertainty/change_records/missing_information`。
+3. 第二遍（合成 + DOCX/CSV + 审计）：
 
-- 第一遍骨架：`case_status=incomplete`，`parse.status` 独立为 `ok/partial/failed`。
-- 第二遍必填缺失：值为含 `missing_information` 的对象，状态 `blocked`，退出 2。
-- 校验未通过：`incomplete`，退出 2；全部通过：`complete`，退出 0。
-- 顶层异常：`failed`，退出 1；不得写成其他成功性状态。
+   ```bash
+   python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
+   ```
 
-主要文件：
+4. 检查 `/app/output/delivery_report.json` 的 `status` 是否 `complete`；失败项逐一处理，不得为全绿删除失败检查。
 
-- `polished.md`、`polished.docx`：完整可编辑润色稿。
-- `revision_log.csv`、`revision_log.docx`：逐句 before/after/type/reason。
-- `docx_content_diff.json/.csv`：全部原始内容单元的 before/after/change/types/reasons；DOCX 输入另有 `.docx`。
-- `delivery_report.json`：契约、逐句覆盖、守恒和文件检查。
+## 3. 输入
 
-## 4. 自查与限制
+- `/input/case.json`：`case_id`、`output_contract`（字段名以实际文件为准，Skill 必须保留全部原始字段）、`questions`、可选 `style`/`register`/`language`/`uncertainty`。
+- `/input/task.md`：具体交付要求。
+- 材料：Markdown/TXT/JSON 文本片段，按题给路径放在 `/input` 下。
 
-逐字核对原句，不允许改写 `before`。受保护词元按顺序比较，脚本失败必须修复而非忽略。术语冲突、文体不明、不可读材料和未渲染预览写入 `uncertainty`。自动检查不能证明科学语义完全等价，仍需人工判断否定范围、限定强度和术语领域适切性。预算为 900 秒和 64 次模型请求，先保存诚实骨架再迭代。
+## 4. 输出
 
-所有本地测试必须位于 Skill 包外并标为 **SYNTHETIC**；提交包不包含测试、运行结果、缓存或二进制。
+`/app/output/result.json` 至少包含：`case_id`、`status`、原 `output_contract` 全部键（顶层 + `main_result` + `contract_fields`）、`answers`、`sources`（句级 `source_id` 与原文短引）、`uncertainty`、`change_records`、`artifacts`。
+
+可编辑产物（当契约字段提供对应值时生成）：
+- `polished.md` / `polished.docx`：润色后全文（可编辑）
+- `revision_log.csv` / `revision_log.docx`：逐句 before/after/type/reason 修改记录表
+
+预览：本地作者环境无 LibreOffice，DOCX→PDF/PNG 预览由运行期 `office-renderer` 负责；`result.json.preview_status` 如实标注 `not-rendered-locally`。运行期若 office-renderer 可用，把 DOCX 渲染到 `/app/output/preview/` 并在 `result.json.artifacts.preview` 记录；失败则保留 DOCX 并如实标注，不伪造预览。
+
+## 5. 限制
+
+- 只处理文本片段；PDF/DOCX/图片等二进制输入不在范围内（脚本会标注 out of scope）。
+- 不翻译、不扩写、不新增材料外事实；数据、单位、引用编号、图表指向必须逐字保留。
+- 术语表由 Agent 依据材料与 `assets/style-guide.json` 建立；脚本只提供受保护词元扫描（候选，不代答）。
+- 结构合法、文件可打开、契约检查通过不代表每个科学语义都正确，关键处需人工复核。
+
+## 6. 失败处理
+
+- 无 `case.json`：脚本返回 1 并写 `failed` 结果；先确认 `/input` 存在。
+- 材料编码混乱（GBK 被当 UTF-8、mojibake）：脚本读入时标注 `encoding_issues`，仍交付可读部分，`uncertainty` 中说明。
+- 超长输入：按段落/句切分处理，分章节写 `contract_values.json`；超预算时先保存 partial 结果。
+- 公式与引用混杂：公式、引用编号、图表指向视为受保护词元，不猜测其含义、不改写。
+- 目标文体不明：默认按“期刊论文”语域处理，并在 `uncertainty` 中标注假设；不要来回切换语气。
+
+## 7. 自查清单
+
+- [ ] 每个契约键都有非空值，无 `<MISSING>`
+- [ ] 每处修改都有 before/after/type/reason 且 type 在受控词表内
+- [ ] 数字/单位/引用编号/图表指向在润色前后逐字一致
+- [ ] 术语全篇统一，缩写首次出现形式一致
+- [ ] 限定强度（否定、量词、情态、因果/相关）未被加强或削弱
+- [ ] `delivery_report.json.status == complete`
+- [ ] 未修改的句子未声称已修改；`unchanged_flags` 只记录真实未改项

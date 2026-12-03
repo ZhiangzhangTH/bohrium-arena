@@ -1,111 +1,159 @@
 ---
 name: literature-kg-builder
-description: 从两篇独立结构化 JATS 论文（primary-material.json 与 secondary-material.json，非 PDF）构建可机器读取、可查询、可回源的文献知识图谱；按各自 source_id+paragraph_id+quote 绑定节点和边，谨慎记录别名合并/不合并依据，真实执行至少3个查询并返回证据子图，导出 graph.json、GraphML 和查询结果。适用于双论文实体关系抽取、跨篇对齐和图谱查询，不用于 PDF 像素解析或无原文推断。
+description: 从两篇独立、真实、许可可再分发的论文文本（结构化 JSON/Markdown，非 PDF）构建可查询的文献知识图谱：抽取实体与关系、受控类型约束、别名对齐与跨篇合并/冲突判定、来源证据绑定（JATS 段落 ID + 原文短引）、执行查询并导出 graph.json / GraphML / 可读 Markdown 与 DOCX。用户提供 corpus-manifest.json、material.json、primary-material.json、secondary-material.json（可选 secondary-publisher.xml）并要求文献知识图谱构建、实体关系抽取、证据回链、图谱查询或跨篇对齐时使用。不用于无源文件的凭记忆写作、纯 PDF 像素解析、语言润色、参考文献格式转换或伪造答案/分数。
 ---
 
-# 双论文证据知识图谱
+# 文献知识图谱构建（evidence-backed literature KG）
 
-同一图谱保留两篇独立论文，而不是把同篇 JSON/Markdown 当作两篇。核心闭包是 `entity/relation → source_id + paragraph_id + quote → paper metadata`，以及 `query → executed result → evidence subgraph`。Agent 判断科学语义与指代；脚本执行回源、图完整性检查、GraphML/JSON 导出和查询。
+本技能从实际输入的两篇论文文本中构建带证据的知识图谱，并把每个节点、每条边回连到原文 `source_id` + `paragraph_id` + 原文短引。默认产物：`result.json`、`graph.json`、`graph.graphml`、`graph.md`、`graph.docx`、`delivery_report.json`。不凭常识补全实体，不把共现/综述转述/推测当直接证据，不把不同论文的样本、条件、数值合成一个结论。
 
-## Runtime contract
+## 0. 输入与边界（本题特殊，必须先读）
 
-- 先读 `/input/case.json`、`task.md`、`corpus-manifest.json`、`material.json`、`primary-material.json`、`secondary-material.json`，可选 `secondary-publisher.xml` 仅用于核对线性化公式/上下标。输入是结构化 JATS 文本，不是 PDF。
-- 根 `case.json` 的 DOI/title/authors **只属于第一篇**。第一篇缺元数据时可用根值补齐；第二篇只能使用自己的 secondary 数据或 manifest，绝不能继承根值。
-- 所有实质节点/边使用其论文自己的 `source_id`、组织方 JATS `paragraph_id` 和原文短引。没有 PDF 页码；不得创建“第1页”冒充原文位置，同篇多格式也不算跨篇证据。
-- 技能位于 `/skills/weekly-skill`；中间文件在 `/app/work`，实际交付在 `/app/output`。`result.json` 含 `case_id/status/case_status/parse/sources/uncertainty/change_records`，每个原始 `output_contract` 键在根与 `contract_fields` 中同值镜像。
-- `parse.status=ok|partial|failed`，与 `status/case_status=complete|incomplete|blocked|failed` 分离。首遍骨架为 `incomplete`；第二遍必填值为 null/空时写 `missing_information[]` 对象（`field/required/phase/reason/action`）并 `blocked`。顶层异常写含契约键的 `failed result.json`，退出码 1。
-- 预算为 900 秒、64 次模型请求、单次响应含推理最多 16384 tokens。先保证双篇来源、节点边、3个真实查询及机器导出，再考虑 DOCX。
-- Skill 资源至多 50 个 UTF-8 文本文件，单文件至多 500KB、总计至多 2MB；不得含二进制、软链接、`.log`、`.pyc`、`__pycache__`、测试夹具、`results/` 或 `outputs/`。
+正式输入是**两篇独立、真实、许可可再分发的论文文本（结构化 JSON/Markdown），不是 PDF**：
 
-## Workflow
-
-1. **第一遍建立双论文索引与骨架**
-
-   ```bash
-   python /skills/weekly-skill/scripts/main.py
-   ```
-
-   读取 `/app/work/paragraph_index.json`、按需选取的 `work/paragraphs.jsonl` 行、材料哈希与 `/app/output/result.json`。脚本在索引前先写全键检查点；`result.json.sources` 仅保留定位与 300 字符短引。不要一次性读取体量较大的 `work/parse.json`；先按 source_id、paragraph_id 和章节选择段落，再回读必要原文。核对恰好两个独立 `source_id` 的覆盖情况；若只有一篇可解析，`parse.status=partial`，不得用另一篇补齐。段落位置是 JATS ID，不创建页码。
-
-2. **抽取有原文依据的节点与边**
-
-   节点字段：`id/canonical/aliases/type/source_id/paragraph_id/quote`，类型限 `assets/entity-vocab.json`。不同论文的物理样品、模型实例、数据集实例、实验条件和数值结果分别建节点；可用 `note` 记录 sample/instance/condition 范围。相同通用术语不证明是同一实例。
-
-   边字段：`id/subject/object/type/direction/condition/evidence[]`，类型限 `assets/relation-vocab.json`。`outperform` 与 `achieves` 的引文须含相应对象、指标、条件和数值；共现不等于 use/compare，综述转述标 `review_statement`，假设标 `hypothesis`，多步支持标 `indirect` 并解释。不同样品、条件、数值不得合并成一条结论或一条边。
-
-3. **做别名对齐，但保留合并证据链**
-
-   同一概念的大小写、缩写、全简称可放在一个节点的 `aliases`；最终图只保留合并后的规范节点。每个真实合并写 `merge_conflict_records[]`：`kind=merge`、`decision=merged`、`entity_ids`、具体 `basis`、双篇或同篇 `evidence`。候选但应保持分离时写 `kind=no_merge`、`decision=keep_separate`，依据须指出不同样品、实例、数据集、条件、数值或原文指代。不得仅因字符串相同而 merged，也不得为凑记录强行合并。
-
-4. **绑定并回读全部来源**
-
-   `source_bindings[]` 是扁平索引：`target_type=entity|relation`、`target_id`、`source_id`、`paragraph_id`、`quote`、`strength`。脚本会从节点/边已有证据派生缺失的扁平绑定，但不会创造引文。每条 quote 只在声明的 source 和段落内做规范化子串匹配；段落填错不会被其他段落的相同文字“救援”。未命中写 `verified=false` 并降低完成度。
-
-5. **写第二遍数据与至少3个查询规格**
-
-   `/app/work/contract_values.json` 的键逐字使用当前 `output_contract`，典型键为 `entities/relations/source_bindings/queries/merge_conflict_records/graph_export`；`graph_export` 可留 `{}` 由脚本生成。`/app/work/answers.json` 逐项写 `question/answer/evidence/uncertainty`，答案证据也使用双篇各自锚点。
-
-   `queries` 至少3项，每项 `id/query/type/params`；不要把执行结果手工写进规格。支持：
-   - `entity_lookup`：`params.name`；
-   - `neighbors`：`params.entity_id` 或 `name`；
-   - `path`：`params.from/to`，有向最短路径；
-   - `type_filter` / `relation_filter`：`params.type`；
-   - `metric_report`：`params.metric_id` 或 `name`。
-
-   至少设计3个预计有答案且可展示证据的查询；无结果可以诚实报告，但不计入“3个有证据结果子图”的完成检查。
-
-6. **第二遍真实执行、导出并交付**
-
-   ```bash
-   python /skills/weekly-skill/scripts/main.py --reuse
-   ```
-
-   脚本调用 `scripts/query.py` 逐条执行，写入 `executed_by/executed_at/status/node_count/edge_count`，输出闭合 `subgraph`（所有边端点都存在）及覆盖返回节点和边的 `evidence`。生成：
-   - `graph.json`：完整机器图谱，含双篇 `meta.papers`、nodes、edges、bindings、merge/no-merge records；
-   - `graph.graphml`：可导入图工具的 XML；
-   - `query_results.json`：机器可读的真实执行结果；
-   - `graph.md` 与可选 `graph.docx`：可读版本；
-   - `result.json`、`delivery_report.json`：契约镜像、状态和审计。
-
-   可单独复验：
-
-   ```bash
-   python /skills/weekly-skill/scripts/query.py \
-     --graph /app/output/graph.json \
-     --queries /app/work/query_specs.json \
-     --out /app/output/query_results.recheck.json
-   python /skills/weekly-skill/scripts/kg_export.py \
-     --graph /app/output/graph.json --queries /app/output/query_results.json \
-     --out-dir /app/output/recheck
-   ```
-
-## Validation
-
-1. **双篇隔离**：papers 与 sources 至少覆盖两个独立 source_id；逐条核对第二篇 DOI/title/authors 没有继承根值，所有位置均为 JATS paragraph_id 而非页码。
-2. **实体与关系忠实**：节点确在原文出现，边类型/方向/条件与引文一致；review、hypothesis、indirect 不冒充 direct， dangling endpoint、重复 ID 和未验证证据必须清零。
-3. **对齐不滥用**：每个 merged/keep_separate 都有 basis 和已验证 evidence；不同样品、条件、数据集实例或数值仍保持不同节点/边，通用术语不被当成同一物理实例。
-4. **证据闭环**：每个实质节点/边至少有对应 source_binding，`source_id+paragraph_id+quote` 均非空且 `verified=true`；抽查原文短引确实支持目标而非仅共现。
-5. **查询真实执行**：至少3条结果同时满足 `executed_by=scripts/query.py`、`status=ok`、非空 evidence、闭合 nodes+edges 子图；实际解析 `query_results.json`，路径方向和 metric 条件人工抽查。
-6. **契约与机器导出**：根与 `contract_fields` 深相等，缺失对象与 blocked 一致；实际解析 graph.json 和 GraphML，文件计数与 nodes/edges/queries 一致。首遍 incomplete、部分解析或查询/回源问题 incomplete，不得假报 complete。`result.json.verification` 逐项列出实际检查、pass/fail 与统计，和 `delivery_report.json` 一致。
-7. **可重复与增量**：同一输入重跑保留既有节点/边 ID；新增论文追加 source_id 与 papers，新增、merged、keep_separate 和冲突均写 change/merge 记录，不为整洁而删除冲突。
-
-## Failure modes
-
-| 症状 | 动作 |
+| 文件 | 含义 |
 |---|---|
-| case 不存在、全部材料损坏或无法形成段落索引 | 写 `failed result.json`、`parse.status=failed`、error 和缺失对象，退出 1；不猜正文。 |
-| 只有一篇可解析或第二篇元数据缺失 | 保留可用部分，`parse.status=partial`、case 至多 incomplete；第二篇元数据标未报告，不复制第一篇根字段。 |
-| quote 在声明段落找不到 | 标 `verified=false`，回到该 source_id/paragraph_id 复制短引或纠正位置；不得跨段自动换锚。 |
-| 同名但样品/条件/数值不同 | 建 `no_merge + keep_separate`，列具体区别和证据；不同实例不得共享结论边。 |
-| 别名确属同一对象 | 合并 aliases，保留规范 ID，写 `merge + merged` 的 basis/evidence；不能只留下一句“名称相同”。 |
-| 查询 no_result/error 或不足3个证据子图 | 检查 ID、方向、类型和参数后真实重跑；仍无答案则保留 undetermined，case 至多 incomplete，不伪造结果。 |
-| 必填契约键仍为空 | 根与 contract_fields 均保留键，写 missing_information 对象并 blocked；不写占位字符串。 |
-| DOCX/预览失败或预算将尽 | 保留 graph.json、GraphML、query_results.json 和诚实结果，记录异常/未覆盖范围；优先完成核心交付。 |
+| `corpus-manifest.json` | 各篇 DOI / 作者 / 来源哈希 / 许可证 |
+| `material.json` | 两篇正文段落的汇总索引 |
+| `primary-material.json` | 第一篇原论文 |
+| `secondary-material.json` | 第二篇新增论文 |
+| `secondary-publisher.xml`（可选） | 留供核对正文线性化公式/上下标 |
 
-## Minimal SYNTHETIC call
+硬性规则：
 
-以下只说明接口，不是正式答案：准备两篇各含一个 `paragraphs:[{paragraph_id,text}]` 的 JSON，manifest 给出不同 `source_id` 和不同 DOI；case 根元数据只描述 primary。第一遍后，为两篇分别抽取真实出现于合成段落的实体，写一个有依据的 merge 或 no_merge，再写 `entity_lookup`、`neighbors`、`relation_filter` 三个规格并运行 `--reuse`。期望 query_results.json 由脚本产生，第二篇元数据保持独立；故意把一条 quote 改词或错填 paragraph_id，应出现 `verified=false` 且不能 complete。
+1. 位置用 **JATS 段落 ID**（`source_id` + `paragraph_id` + 原文短引），不是 PDF 页码。本包无 PDF 页码，不得把自建页 1 称为原 PDF 页。
+2. 根 DOI / title / authors 属第一篇，不得套到第二篇。第二篇的元数据以 `corpus-manifest.json` 与 `secondary-material.json` 为准。
+3. 正文行内公式/上下标已线性化；不提供图像像素、补充附件、底层临床/实验数据，不推断其中数值。
+4. 未报告与源内冲突要明确保留（写入 `uncertainty` 与 `merge_conflict_records`）。
+5. 两篇节点/关系/来源在同一图谱；同篇多格式不算跨篇证据。
 
-## Limits
+## 1. Harbor 运行契约（必须遵守）
 
-本技能不解析 PDF 像素，不恢复未提供的图片、补充附件或底层实验/临床数据，不推断其中数值。行内公式/上下标可能已经线性化，应与 secondary-publisher.xml 核对。别名和关系语义仍需 Agent 阅读判断；脚本通过只证明结构与执行轨迹符合规则，不证明科学结论真实。正式对照、分数和 native trace 由平台生成，不预置答案或声称未测增益。
+- 评测器把本 Skill 装到 `/skills/weekly-skill`，用官方 DeepSeek Harness 跑 3 个固定案例，每条件 3 次重复。
+- 运行期输入 `/input/case.json` + `task.md`；材料按题给（结构化 JSON/Markdown）。工作目录 `/app/work`，真实产物写 `/app/output`，含 `result.json`（全部原始 `output_contract` 字段 + `case_id`）。
+- `result.json` 必须含诚实 `status`、`sources`、`uncertainty`、`change_records`。
+- 可编辑 Office/图产物配真实渲染 PDF/PNG 预览（运行时 office-renderer 负责；本地无 LibreOffice 时如实标注，不得伪造预览）。
+- Skill 资源 ≤50 个 UTF-8 文本文件、单文件 ≤500KB、总量 ≤2MB、无软链接；Skill 内不放 `.log`、二进制、缓存、测试夹具。
+- 不伪造正式案例答案、分数或日志。
+
+## 2. 标准执行流程（两遍）
+
+`SKILL_DIR` 表示已加载技能目录；平台安装位置为 `/skills/weekly-skill`。所有运行产物写 `/app/output`，中间文件写 `/app/work`。
+
+### 第一步：写骨架与材料缓存
+
+```bash
+python /skills/weekly-skill/scripts/main.py
+```
+
+该命令完成：发现 `case.json` + `task.md`；摄取 `corpus-manifest.json`、`material.json`、`primary-material.json`、`secondary-material.json`（及可选 XML）；构建 JATS 段落索引；写 `work/parse.json`；先写一版含全部 `output_contract` 键的 partial `result.json` 骨架（值为 `<MISSING>`）。材料缺失时写 failed 并说明，不猜正文。
+
+### 第二步：Agent 抽实体/关系、对齐、绑证据、执行查询
+
+读取 `work/parse.json` 与四份材料，逐段做：
+
+1. **抽实体**：只抽论文真实出现的科研对象，用 `assets/entity-vocab.json` 受控类型；不凭常识补全。每个实体含 `id/canonical/aliases/type/source_id/paragraph_id/quote`。
+2. **抽关系**：只建 `assets/relation-vocab.json` 中类型、方向与原文一致的关系；每条边写 `subject/object/type/direction/condition/evidence`。
+3. **别名对齐与合并判定**：同篇与跨篇的别名/缩写/大小写/全简称处理写入节点 `aliases`；合并/不合并依据写入 `merge_conflict_records`。
+4. **绑来源**：节点、边都写 `source_bindings`（`target_type/target_id/source_id/paragraph_id/quote/strength`）。
+5. **执行查询**：写 ≥3 个真实查询规格（`id/query/type/params`），脚本真实执行后回填结果子图与证据。
+6. 写 `work/answers.json`（回答 `case.json` 的问题）与 `work/contract_values.json`（键名 = `case.json` 的 `output_contract` 键名）。
+
+`contract_values.json` 值可以是数组/对象，也可以包 `{"value": ...}`；脚本会解包并校验。示例见 `references/usage.md`。
+
+### 第三步：合成、验证、导出
+
+```bash
+python /skills/weekly-skill/scripts/main.py --reuse
+```
+
+- 每条 `quote` 在段落索引做规范化回读，写 `verified`；找不到的保留并标 `verified:false`。
+- 由 `kg_export.py` 生成 `graph.json`（主，机器可读）、`graph.graphml`、`graph.md`、`graph.docx`。
+- 由 `query.py` 对 `graph.json` 真实执行全部查询，结果写入 `queries[].result`（`status/subgraph/evidence/undetermined`）。
+- 合成 `result.json`：全部原始 `output_contract` 字段顶层 + `contract_fields` 双份保留，含 `case_id/status/sources/uncertainty/change_records`；再写 `delivery_report.json`。
+
+### 第四步：交付前检查
+
+阅读 `delivery_report.json`：`complete` 只表示公开契约与文件覆盖通过。检查每节点/边可回原文、查询有结果或诚实 `no_result`、冲突与不确定项保留。
+
+## 3. 实体类型受控词表（assets/entity-vocab.json）
+
+`researcher`（研究者/作者）、`material`（材料/数据集/样本/设备/队列）、`method`（方法/算法/模型/流程）、`task`（任务/问题/场景）、`metric`（指标/测量量）、`conclusion`（结论/断言）、`other`（须在 note 说明）。实体必须来自论文真实出现的对象；综述转述的结论 type 可为 conclusion，但 note/strength 标注转述；同名冲突不凭名称合并。
+
+## 4. 关系类型受控词表（assets/relation-vocab.json）
+
+| type | 方向 | 适用条件 |
+|---|---|---|
+| `use` | subject → object | 原文直接陈述 subject 使用/采用 object，非共现 |
+| `compare` | subject → object | 原文明确对照（基线/组间比较） |
+| `outperform` | subject → object | 原文报告在具体指标、样本、条件下 subject 优于 object |
+| `support` | subject → object | 原文陈述 subject 支持/验证/确认 object |
+| `contradict` | subject ↔ object | 原文报告不一致/矛盾；源内冲突明确保留 |
+| `propose` | subject → object | 原文陈述 subject 提出/引入/设计 object |
+| `evaluate` | subject → object | 原文报告 subject 在 object（任务/指标）上被评估 |
+| `achieves` | subject → object | 原文报告 subject 在指标上取得具体数值 |
+
+证据强度：`direct`（直接陈述）/`indirect`（多处间接支持）/`review_statement`（转述他人结论）/`hypothesis`（原文假设）。不得把共现、综述转述、推测写成直接证据。
+
+## 5. 别名对齐与合并规则
+
+1. 大小写、缩写、全称简称变体 → 并入同一节点的 `aliases`，不新建节点。
+2. 合并必须写 `merge_conflict_records`：`kind=merge`，`decision=merged`，`basis`（为什么是同一对象），`evidence`（回原文）。
+3. 同名冲突/不同对象 → `kind=no_merge`，`decision=keep_separate`，写清区别。
+4. 不强迫每个别名都合并；跨篇只有原文证据表明同一物理样品/模型实例/数据集/实验条件才合并。
+5. 相同通用方法/材料术语不代表用了相同物理样品、模型实例、数据集或实验条件；不同论文的条件/样本/数值不合成一个结论。
+
+## 6. 证据绑定格式
+
+每个实质节点/边使用独立论文 `source_id` + `paragraph_id` + 原文短引：
+
+```json
+{"source_id": "primary", "paragraph_id": "p3", "quote": "逐字摘录的原文短引", "strength": "direct"}
+```
+
+`source_bindings` 是节点/边↔证据的扁平索引：`{"target_type":"entity|relation","target_id":"e1","source_id":"…","paragraph_id":"…","quote":"…","strength":"…"}`。
+
+## 7. 查询要求
+
+≥3 个真实执行查询，每个含 `id/query/type/params`，执行后回填 `result.status`、`result.subgraph`（nodes+edges）、`result.evidence`、`result.undetermined`（无法确定关系时诚实写明）。查询类型：`entity_lookup`、`neighbors`、`path`、`type_filter`、`relation_filter`、`metric_report`。无结果用 `no_result`，不编造子图。
+
+## 8. 增量更新说明
+
+新论文加入时：保留既有节点 id 与编号；新增节点/边写入新增 `source_id`；跨篇候选同一概念按第 5 节判定合并或保持分离；冲突关系保留为 `contradict` 或 `no_merge` 记录；`graph.json` 的 `meta.papers` 追加新论文元数据。既有关键字不变，避免编号漂移。
+
+## 9. 异常处理
+
+| 情况 | 处置 |
+|---|---|
+| 文献缺失/JSON 损坏 | 写 failed 与具体原因，不猜正文 |
+| 实体同名 | 写 `no_merge` 记录，保留为不同节点 |
+| 关系证据冲突/源内矛盾 | 保留 `contradict` 或 `no_merge`，写进 `uncertainty` |
+| 查询无结果 | `status=no_result` + `undetermined`，不编造子图 |
+| quote 找不到 | 保留并标 `verified:false`，写进 `uncertainty` |
+| 契约字段无 Agent 值 | 该键留 `<MISSING>`，status=partial，不省略键 |
+| DOCX 生成失败 | 保留 graph.json/graphml/md，status=partial 并说明 |
+| 无 LibreOffice/渲染器 | DOCX→PDF/PNG 预览如实标注未生成，非零退出 |
+
+## 10. 最小调用示例（仅说明接口，标注为示例）
+
+输入目录含 `case.json`、`task.md` 与四份材料（示例，非正式案例）：
+
+```bash
+python "$SKILL_DIR/scripts/main.py" --input ./demo-input --output ./demo-output --work ./demo-work
+# Agent 写 demo-work/contract_values.json 与 demo-work/answers.json 后：
+python "$SKILL_DIR/scripts/main.py" --input ./demo-input --output ./demo-output --work ./demo-work --reuse
+```
+
+示意输出形状（数值与 ID 不是正式案例结果）：
+
+```json
+{"case_id":"demo","status":"success","entities":[{"id":"e1","canonical":"示例方法","type":"method","source_id":"primary","paragraph_id":"p3","quote":"示例短引"}],"relations":[{"id":"r1","subject":"e1","object":"e2","type":"use"}],"source_bindings":[{"target_type":"entity","target_id":"e1","source_id":"primary","paragraph_id":"p3","quote":"示例短引"}],"queries":[{"id":"q1","query":"示例查询","type":"neighbors","params":{"entity_id":"e1"},"result":{"status":"ok","subgraph":{"nodes":[],"edges":[]}}}],"merge_conflict_records":[{"id":"m1","kind":"merge","entity_ids":["e1","e5"],"decision":"merged","basis":"示例依据"}],"graph_export":{"files":["graph.json","graph.graphml","graph.md","graph.docx"],"node_count":1,"edge_count":1}}
+```
+
+## 11. 提交资源约束
+
+提交包只含 `SKILL.md` 及必要文本资源，不含论文、预制答案、正式案例输出、缓存或测试镜像。最多 50 个 UTF-8 文本文件，单文件 500 KB、总量 2 MB，无符号链接。不要使用 `.log`、PDF/PNG、`.pyc`、`__pycache__`、`.git`、`results/` 或 `outputs/` 作为 Skill 资源；运行时产物由平台独立保留。`SKILL.md` 首字节为 `---`，frontmatter 仅含 `name` 和 `description`。
+
+## 12. 方法与已知限制
+
+采用受控实体/关系词表、规范化别名匹配、跨篇合并判定记录、段落级 quote 回读验证、graph.json + GraphML 双导出与真实查询执行。结构化 JSON/Markdown 之外的 PDF 像素、图像、补充附件、底层临床/实验数据不在本技能解析范围内，不推断其中数值；行内公式/上下标已线性化，以 `secondary-publisher.xml` 核对。结构合法、文件可打开和公开检查通过都不证明所有科学语义正确。

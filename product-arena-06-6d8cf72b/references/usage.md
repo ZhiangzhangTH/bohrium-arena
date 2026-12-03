@@ -1,92 +1,96 @@
-# paper-structured-notes 使用与维护
+# 使用与维护说明（paper-structured-notes）
 
-## 两遍调用
+## 一句话用途
+
+把一篇真实论文（主要输入 PDF，也可能为结构化文本）转成与论文自身章节一致、字段齐备、可检索、可回原文的结构化笔记：章节对齐笔记 + 论文卡片 + 知识点 + 来源回链，并生成可编辑 DOCX/Markdown。
+
+## 适用条件（什么时候用，什么时候不用）
+
+**使用**：用户提供论文 PDF/文本，要求“文献总结与结构化笔记、章节总结、论文卡片、知识点提取、原文问答、可核对阅读笔记”。
+
+**不使用**：无源文件的凭记忆写作、单纯语言润色、参考文献格式转换、生成/合并 PDF、要求制作 PPT（那属于 paper-evidence-slides 的演示能力，本技能只做笔记）。
+
+## 目录结构
+
+```
+SKILL.md                        触发与完整工作流
+requirements.txt                Python 依赖
+scripts/main.py                 两遍式入口：解析 → 组装 → DOCX/MD → 审计
+scripts/build_docx.py           JSON spec → 可编辑 DOCX
+scripts/audit_delivery.py       交付覆盖审计（写 delivery_report.json）
+scripts/verify.py               源文回读（bbox 重新取文）
+scripts/pdfdoc/                 论文解析器：章节/表格/公式/阅读顺序/OCR
+assets/answers-template.json    answers.json 模板
+assets/notes-template.json      contract_values.json 模板（含示意值）
+assets/paper-card-fields.json   论文卡片字段字典
+assets/result.schema.json       result.json 结构
+references/usage.md             本文件
+references/design-and-sources.md 方法与来源边界
+```
+
+## 调用方式（两遍）
+
+平台把 Skill 装到 `/skills/weekly-skill`，运行期输入在 `/input/case.json` + `/input/task.md` + PDF，工作目录 `/app/work`，产物目录 `/app/output`。
 
 ```bash
-python -m pip install -r /skills/weekly-skill/requirements.txt
+# 第一遍：发现输入、解析 PDF、写骨架 result.json 与 work/parse/*
 python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work
-# Agent 读 document.json/document.md 与 work/section_plan.json，填写：
-#   work/contract_values.json
-#   work/answers.json（有问题时）
+
+# Agent 读 /app/output/document.md 与 /app/output/document.json，
+# 按 SKILL.md 规则写：
+#   /app/work/answers.json
+#   /app/work/contract_values.json
+# 然后第二遍（--reuse 按 PDF SHA-256 安全复用解析）：
 python /skills/weekly-skill/scripts/main.py --input /input --output /app/output --work /app/work --reuse
 ```
 
-第一遍立即写全键 `incomplete result.json`。第二遍仅当 PDF SHA-256 与 `case_id` 都匹配时复用 `work/parse/document.json`；否则重新读取实际 PDF。可用 `--notes` 和 `--answers` 指定其他 JSON 路径，`--ocr auto|never|force` 控制扫描页策略。
+本地（非 /input、/app/output 路径）可显式传目录：
 
-## 输入与输出
-
-输入：`case.json`、`task.md`、主 PDF。多份 PDF 默认选主文档，其他文件不擅自合并并写入不确定性。
-
-输出：
-
-| 文件 | 内容 |
-|---|---|
-| `result.json` | 全部 `output_contract` 根镜像、`contract_fields`、双状态、答案、笔记、证据、缺失与变更记录 |
-| `structured_notes.docx` / `.md` | 可编辑/可检索笔记；章节顺序与原论文一致 |
-| `paper_card.json` | 六字段论文卡片与逐字段证据 |
-| `document.json` / `.md` | 原文章节、块、表格、公式、参考文献及锚点 |
-| `quality.json` / `verification.json` | 字符覆盖、阅读顺序与 bbox 源文回读 |
-| `delivery_report.json` | 契约、章节双射、证据和文件审计 |
-| `preview/render_report.json` | 真实渲染状态；无渲染器时明确 unavailable |
-
-## 章节计划与笔记
-
-`work/section_plan.json` 每项为 `{section_id,section,order,page}`。`section_aligned_notes` 必须与其一一对应：
-
-```json
-{
-  "id": "s1", "section_id": "sec1", "section": "1 Original heading", "order": 1,
-  "purpose": "本节实际作用", "method": "", "result": "本节实际结果或论点",
-  "conclusion": "本节结论和真实承接",
-  "evidence": [{"source_id": "p1-b3", "quote": "verbatim span from this source block"}]
-}
+```bash
+python "$SKILL_DIR/scripts/main.py" --input ./demo-input --output ./demo-output --work ./demo-work
 ```
 
-这是 **SYNTHETIC 接口示例**。不得虚构 `sec1` 或标题；应复制当前案例计划。`purpose/method/result/conclusion` 中无内容槽可空，但至少一个非空。脚本会按 `section_id` 或精确 `section` 对齐并重建成源顺序，同时记录漏节、重复、额外章节和空笔记；第二遍这些问题为阻塞项。
+## 输入契约
 
-## 论文卡片
+- `case.json`：`case_id`、`questions`（可选）、`output_contract`（字段或描述）。
+- `task.md`：具体交付要求。
+- 材料：PDF 为主；也支持 `.md/.txt/.json/.csv/.bib/.ris` 作为结构化文本。
 
-六字段：`research_question/data/method/conditions/main_findings/limitations`。字段定义见 `assets/paper-card-fields.json`。所有字段都要显式填写；实际信息在 `paper_card.evidence[field]` 给至少一条证据。
+## 输出文件（/app/output）
 
-若认真检索后原文确实未报告，可写：
+| 文件 | 说明 |
+|-|-|
+| `result.json` | 顶层保留全部原 `output_contract` 字段 + case_id/status/sources/uncertainty/change_records/answers/main_result/quality/contract_fields |
+| `structured_notes.docx` | 可编辑笔记（论文卡片表 + 章节对齐笔记 + 知识点表） |
+| `structured_notes.md` | 可检索 Markdown 版本 |
+| `paper_card.json` | 论文卡片字段表（机器可读） |
+| `document.json` / `document.md` | 带锚点的完整解析结果 |
+| `quality.json` | 解析质量（字符覆盖、阅读顺序、表格/公式/参考文献计数） |
+| `verification.json` | 源文回读报告 |
+| `delivery_report.json` | 契约覆盖审计 |
+| `preview/` | 有渲染器时生成 DOCX 的真实 PDF/PNG；否则 `render_report.json` 明示 unavailable |
 
-```json
-{"status":"not_reported","value":"原文未报告","scope":"检查过的实际章节 ID/标题"}
-```
+## 锚点格式（找得回）
 
-这与“Agent 没有填写”不同。`not_reported` 会进入不确定性，quote 校验器不能自动证明全文不存在该信息，不能把它当作跳过阅读的捷径。
+- `page`：1 起物理页序（含封面），不是印刷页码。
+- `source_id`：正文块 `p{page}-b{序号}`；表格 `p{page}-t{序号}`。
+- `bbox`：`[x0,y0,x1,y1]`，PDF point，原点左上。
+- 每条回链含 `note_ref / note_kind / source_id / quote / page / bbox / kind / verified`。
+- `verified=true` 表示引文在解析文本中逐字命中；否则标 false 并写 note，不把未核实内容写成事实。
 
-## 知识点与答案
+## 异常与降级
 
-知识点：`id/type/term/aliases/statement/evidence`，`type=concept|variable|method|conclusion|term`。每条必须有原文锚点，重复 `(term,statement)` 会失败。结论条目只承载作者明确结论；Agent 推断不得伪装为原文结论。
+见 SKILL.md 第 6 节：扫描件（无文本层且无 OCR 引擎时标未恢复）、加密 PDF、双栏错序、图表/公式缺失、超长文、非中文论文，均写诚实 status 与 uncertainties，保留已完成部分，不伪造预览。
 
-`answers.json`：
+## 自查方法
 
-```json
-[{"question":"当前案例原问题","answer":"完整、带条件的答案","evidence":[{"source_id":"p2-b4","quote":"该块中的逐字原文"}],"uncertainty":""}]
-```
+1. `delivery_report.json` 的 `status` 应为 `complete`（或明确 partial 的原因）。
+2. `result.json` 的 `contract_fields` 与 case 的 `output_contract` 键一一对应，无 `<MISSING>`。
+3. `main_result.source_backlinks` 每条 `verified` 为 true，且 `source_id` 能在 `sources` 中找到。
+4. `structured_notes.docx` 可用 Office 打开，`structured_notes.md` 章节顺序与 `document.json` 的 `sections` 一致。
 
-答案数量覆盖全部问题；空答案、无证据或无效 quote 均在第二遍阻塞。
+## 维护
 
-## quote 校验规则
-
-- `quote` 至少 8 个非空白字符，应是能支撑该条陈述的短引，不是单词或改写。
-- 保留原大小写、标点、数字、单位与连字符；只允许多个空白归一为一个空格。
-- 若提供 `source_id`，只在该块/表内查找；错误 ID 不会被其他位置的同句替代。
-- 命中回填 `page/bbox/kind/section` 和 `verified=true`，`match_type=exact|whitespace_normalized`。
-- 未命中保留 `verified=false/note` 并写 `missing_information`，不会把未核实陈述升级为事实。
-- 派生 `source_backlinks` 覆盖章节、卡片、知识点和答案，含 `note_ref/note_kind` 与完整锚点。
-
-## 状态和缺失对象
-
-`parse.status=ok/partial/failed`；`case_status=complete/incomplete/blocked/failed`，根 `status` 相同。第一遍待填项 `blocking:false`，状态 `incomplete`。第二遍必填缺口、章节问题、无证据或 quote 失败为 `blocking:true` 和 `blocked`。仅解析局部退化、源文回读需复核等非阻塞问题可为 `incomplete`。缺 case/PDF 为 `blocked`，无可用内容/异常为 `failed`。
-
-空值用 `null/[]/{}`，每个必填缺口写 `{field,reason,required,blocking,action}`；不写占位文本，不省略根契约字段。顶层异常按实际 `--output` 写诚实 `failed result.json` 并返回非零退出码。
-
-## 维护与资源边界
-
-章节识别规则在 `scripts/pdfdoc/structure.py`；章节双射与 quote 校验在 `scripts/notes_checks.py`；卡片字段字典与 `PAPER_CARD_FIELDS` 应同步修改。修改后需用外部 SYNTHETIC 正例和失败例跑两遍并检查真实退出码。
-
-核心依赖 PyMuPDF、python-docx；OCR 可选。真实预览需要 LibreOffice，不可用不会伪造。三栏、旋转页、文字绕排、复杂公式和纯图片表格仍需人工复核。
-
-提交资源最多 50 个 UTF-8 文本文件，单文件 ≤500KB，总量 ≤2MB；无软链接、二进制、`.log/.pyc/__pycache__`、测试夹具或 `results/outputs`。SYNTHETIC 测试与记录仅放外部 `bohrium/arena-tests/product-arena-06-6d8cf72b`。
+- 新增论文卡片字段：改 `assets/paper-card-fields.json`，并在 `scripts/main.py` 的 `PAPER_CARD_FIELDS` 同步。
+- 调整章节对齐粒度：改 `scripts/pdfdoc/structure.py` 的标题识别规则；笔记字段本身由 Agent 按 `document.json` 的 section path 对齐。
+- 提交前确保 Skill 目录无 `.log`、二进制、`__pycache__`、`.git`、`results/`、`outputs/` 等非文本资源，且总文件数 ≤50、总量 ≤2MB。

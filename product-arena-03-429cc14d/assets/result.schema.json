@@ -2,38 +2,43 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "citation-manager result.json",
   "type": "object",
-  "required": ["case_id", "status", "case_status", "parse", "main_result", "contract_fields", "missing_information", "sources", "uncertainty", "verification", "change_records"],
+  "required": ["case_id", "status", "main_result", "sources", "uncertainty", "change_records"],
   "properties": {
-    "case_id": {"type": "string"},
-    "status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "case_status": {"enum": ["complete", "incomplete", "blocked", "failed"]},
-    "parse": {
-      "type": "object",
-      "required": ["status", "references_status", "manuscript_status"],
-      "properties": {
-        "status": {"enum": ["ok", "partial", "failed"]},
-        "references_status": {"enum": ["ok", "partial", "failed"]},
-        "manuscript_status": {"enum": ["ok", "partial", "failed"]}
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id"},
+    "status": {"enum": ["success", "partial", "failed"]},
+    "task": {"type": "string"},
+    "answers": {"type": "array", "items": {"type": "object"}},
+    "main_result": {"type": "object", "description": "output_contract 各字段的镜像"},
+    "contract_fields": {"type": "object"},
+    "sources": {
+      "type": "array",
+      "description": "材料快照、文献条目与引用标记锚点，用于逐条回查",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "kind"],
+        "properties": {
+          "source_id": {"type": "string"},
+          "kind": {"type": "string", "enum": ["reference_library", "manuscript", "reference_entry", "citation_marker"]},
+          "material": {"type": "string"},
+          "sha256": {"type": "string"},
+          "quote": {"type": "string"},
+          "title": {"type": "string"},
+          "doi": {"type": "string"},
+          "year": {"type": "string"},
+          "sentence": {"type": "string"},
+          "refs": {"type": "array"}
+        }
       }
     },
-    "task": {"type": "string"},
-    "answers": {"type": ["array", "object"]},
-    "main_result": {"type": "object", "description": "Every original output_contract key, with explicit missing_information objects when unresolved."},
-    "contract_fields": {"type": "object"},
-    "missing_information": {"type": "array", "items": {"type": "object", "required": ["field", "reason"]}},
-    "sources": {"type": "array", "items": {"type": "object", "required": ["source_id", "kind"]}},
     "uncertainty": {"type": "array", "items": {"type": "string"}},
     "uncertainties": {"type": "array", "items": {"type": "string"}},
-    "verification": {
-      "type": "object",
-      "required": ["mode", "external_metadata_verified"],
-      "properties": {"mode": {"const": "offline_internal_only"}, "external_metadata_verified": {"const": false}}
-    },
-    "offline_operations": {"type": "object"},
     "artifacts": {"type": "object"},
-    "preview_status": {"type": "object"},
     "delivery": {"type": "object"},
-    "change_records": {"type": "array", "items": {"type": "object", "required": ["step", "status"]}},
-    "generated_at": {"type": "string"}
+    "change_records": {"type": "array", "items": {"type": "object"}},
+    "generated_at": {"type": "string"},
+    "corrected_manuscript": {},
+    "bibliography": {},
+    "dedup_records": {},
+    "consistency_report": {}
   }
 }

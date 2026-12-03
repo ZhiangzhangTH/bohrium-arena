@@ -1,13 +1,12 @@
 {
   "schema": "academic-polisher/style-guide/1.0",
   "edit_types": {
-    "vocabulary": ["grammar", "terminology", "register", "clarity", "other", "unchanged"],
+    "vocabulary": ["grammar", "terminology", "register", "clarity", "other"],
     "grammar": "主谓一致、时态/语态、冠词、介词、单复数、悬垂修饰、标点、长句切分等硬错误",
     "terminology": "同一概念全篇统一译法/写法，缩写首次出现形式、大小写、连字符一致",
     "register": "学术语域与目标文体语气（期刊/学位/基金/审稿回复/摘要）",
     "clarity": "在不改含义前提下去除冗余、名词化、直译腔、指代不明",
-    "other": "不属于以上四类的必要修改；必须在 reason 中说明",
-    "unchanged": "原句无需编辑；before 与 after 逐字相同，reason 说明已审阅且无需修改"
+    "other": "不属于以上四类的必要修改；必须在 reason 中说明"
   },
   "registers": {
     "journal": "客观、克制、第三人称为主；结论与证据强度匹配；避免绝对化与宣传语",
@@ -36,7 +35,7 @@
   "minimal_edit_principle": [
     "能改一个词解决就不改整句；能改句内语序就不整段重写",
     "每次编辑只解决一个明确问题，修改类型可追溯",
-    "每个原句都进入 revision_log；未修改句用 unchanged，不得漏句",
+    "任何未修改的句子不进入 revision_log，而是进入 unchanged_flags 的观察范围",
     "重写只在语法错误或语域严重不符且局部修改无法修复时允许，且必须说明为何必须重写"
   ]
 }
